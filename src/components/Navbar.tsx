@@ -4,11 +4,11 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, LayoutGroup } from 'motion/react';
 import GMLogo from './GMLogo';
 import { Language } from '../types';
 import { TRANSLATIONS } from '../lib/translations';
-import { Globe, ShieldAlert, Home, Grid, Settings, RefreshCw, LogOut, Sun, Moon, Menu, X, Wallet, Package, FileSpreadsheet, User, ShieldCheck, Database, TrendingUp, ShoppingBag, Star, MapPin, QrCode, Download, ExternalLink } from 'lucide-react';
+import { RefreshCw, LogOut, Sun, Moon, Menu, X, Wallet, Package, User, TrendingUp, ShoppingBag, Star, MapPin, QrCode, Download, ExternalLink, Instagram } from 'lucide-react';
 
 import { setViewAsShpSlot, type AuthUser } from '../lib/auth';
 
@@ -58,6 +58,11 @@ export default function Navbar({
     settingsTab: 'products'
   });
   const [activeShpTab, setActiveShpTab] = useState<'shopee' | 'maps' | 'report_maps'>('shopee');
+
+  type LandingNavId = 'home' | 'service' | 'reviews' | 'about';
+  const [activeLandingNav, setActiveLandingNav] = useState<LandingNavId>('home');
+  const [hoveredLandingNav, setHoveredLandingNav] = useState<LandingNavId | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const isAdminAuth = adminUser?.role === 'admin';
   const isShpAuth = adminUser?.role === 'adminshp';
@@ -129,6 +134,65 @@ export default function Navbar({
       window.removeEventListener('adminshp-tab-changed', handleShpTabChanged);
     };
   }, []);
+
+  // Scroll-spy for landing page navigation underline
+  useEffect(() => {
+    if (currentView !== 'home') {
+      setMobileMenuOpen(false);
+      return;
+    }
+
+    const updateActiveSection = () => {
+      const scrollY = window.scrollY;
+      const viewportBottom = scrollY + window.innerHeight;
+      const docHeight = document.documentElement.scrollHeight;
+
+      const aboutEl = document.getElementById('landing-about');
+      const reviewsEl = document.getElementById('landing-testimonials');
+      const serviceEl = document.getElementById('services-catalogue');
+
+      const triggerLine = scrollY + 140;
+
+      if (
+        viewportBottom >= docHeight - 60 ||
+        (aboutEl && aboutEl.offsetTop <= scrollY + window.innerHeight * 0.65)
+      ) {
+        setActiveLandingNav('about');
+      } else if (reviewsEl && reviewsEl.offsetTop <= triggerLine) {
+        setActiveLandingNav('reviews');
+      } else if (serviceEl && serviceEl.offsetTop <= triggerLine) {
+        setActiveLandingNav('service');
+      } else {
+        setActiveLandingNav('home');
+      }
+    };
+
+    updateActiveSection();
+    window.addEventListener('scroll', updateActiveSection, { passive: true });
+    return () => window.removeEventListener('scroll', updateActiveSection);
+  }, [currentView]);
+
+  const landingNavItems: { id: LandingNavId; label: string; targetId: string }[] = [
+    { id: 'home', label: 'Home', targetId: 'home-hero' },
+    { id: 'service', label: 'Service', targetId: 'services-catalogue' },
+    { id: 'reviews', label: 'Reviews', targetId: 'landing-testimonials' },
+    { id: 'about', label: 'About', targetId: 'landing-about' },
+  ];
+
+  const handleLandingNavClick = (item: { id: LandingNavId; targetId: string }) => {
+    setActiveLandingNav(item.id);
+    setHoveredLandingNav(null);
+    setMobileMenuOpen(false);
+
+    if (item.id === 'home') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const target = document.getElementById(item.targetId);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   const navigateSidebar = (eventName: string, urlPath?: string) => {
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
@@ -259,12 +323,60 @@ export default function Navbar({
           ) : (
           /* Clean Logo & Brand Lockup without white capsule, adapting to Light/Dark Mode */
           <div 
-            onClick={() => onViewChange('home')} 
-            className="flex cursor-pointer transition-all duration-200 active:scale-95 py-1 items-center justify-center"
+            onClick={() => handleLandingNavClick({ id: 'home', targetId: 'home-hero' })} 
+            className="flex cursor-pointer transition-opacity duration-200 hover:opacity-90 py-1 items-center justify-center shrink-0"
             id="brand-logo-container"
           >
             <GMLogo size="sm" showSubtitle={true} theme={theme} />
           </div>
+        )}
+
+        {/* Centered Desktop Navigation for Home View (Home, Service, Reviews, About) */}
+        {currentView === 'home' && (
+          <LayoutGroup id="landing-header-nav">
+            <nav
+              aria-label="Primary Navigation"
+              onMouseLeave={() => setHoveredLandingNav(null)}
+              className="hidden md:flex items-center gap-8"
+            >
+              {landingNavItems.map((item) => {
+                const highlightedId = hoveredLandingNav ?? activeLandingNav;
+                const isLineVisible = highlightedId === item.id;
+                const isCurrent = activeLandingNav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    id={`nav-link-${item.id}`}
+                    onClick={() => handleLandingNavClick(item)}
+                    onMouseEnter={() => setHoveredLandingNav(item.id)}
+                    onFocus={() => setHoveredLandingNav(item.id)}
+                    onBlur={() => setHoveredLandingNav(null)}
+                    className={`relative py-1.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none ${
+                      isLineVisible || isCurrent
+                        ? theme === 'dark'
+                          ? 'text-white'
+                          : 'text-slate-950'
+                        : theme === 'dark'
+                          ? 'text-slate-400 hover:text-white'
+                          : 'text-slate-600 hover:text-slate-950'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {isLineVisible && (
+                      <motion.span
+                        layoutId="landing-nav-sliding-line"
+                        transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                        className={`absolute left-0 right-0 -bottom-0.5 h-[2px] ${
+                          theme === 'dark' ? 'bg-white' : 'bg-slate-900'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </LayoutGroup>
         )}
 
         {/* Action controls */}
@@ -334,59 +446,240 @@ export default function Navbar({
             </div>
           )}
 
-          {/* Theme switcher (Only visible in home view) */}
-          {currentView === 'home' && onThemeToggle && (
-            <button
-              onClick={onThemeToggle}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-all cursor-pointer shadow-sm active:scale-95 ${
-                theme === 'dark'
-                  ? 'border-slate-800 bg-slate-900 text-amber-400 hover:bg-slate-800 hover:text-amber-300'
-                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-800'
-              }`}
-              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              id="theme-toggle-button"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-          )}
-
-          {/* Language toggle switcher (Shown only on home view) */}
+          {/* Minimalist Flat Top-Right Utilities on Landing Page (No rounded borders/pills) */}
           {currentView === 'home' && (
-            <div className={`flex items-center overflow-hidden rounded-lg p-0.5 border ${
-              currentView === 'home'
-                ? (theme === 'dark' ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white shadow-sm')
-                : 'border-slate-200 bg-slate-100'
-            }`}>
-              <button
-                onClick={() => onLangChange('id')}
-                className={`px-1.5 py-1 sm:px-2.5 text-xs font-bold transition-all ${
-                  currentLang === 'id'
-                    ? 'bg-blue-600 text-white shadow-sm rounded-md'
-                    : currentView === 'home'
-                      ? (theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-950')
-                      : 'text-slate-500 hover:text-slate-950'
+            <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+              {/* WhatsApp (+62 859-2109-5666) */}
+              <a
+                href="https://wa.me/6285921095666"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="WhatsApp GM Agency (+62 859-2109-5666)"
+                title="WhatsApp +62 859-2109-5666"
+                id="header-whatsapp-link"
+                className={`hidden sm:inline-flex p-1 transition-colors cursor-pointer ${
+                  theme === 'dark'
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-700 hover:text-slate-950'
                 }`}
-                id="lang-toggle-id"
               >
-                ID
-              </button>
-              <button
-                onClick={() => onLangChange('en')}
-                className={`px-1.5 py-1 sm:px-2.5 text-xs font-bold transition-all ${
-                  currentLang === 'en'
-                    ? 'bg-blue-600 text-white shadow-sm rounded-md'
-                    : currentView === 'home'
-                      ? (theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-950')
-                      : 'text-slate-500 hover:text-slate-950'
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-[18px] w-[18px]"
+                  aria-hidden="true"
+                >
+                  <path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" />
+                  <path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" />
+                </svg>
+              </a>
+
+              {/* Instagram (@gmagency.id) */}
+              <a
+                href="https://www.instagram.com/gmagency.id/"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Instagram @gmagency.id"
+                title="Instagram @gmagency.id"
+                id="header-instagram-link"
+                className={`hidden sm:inline-flex p-1 transition-colors cursor-pointer ${
+                  theme === 'dark'
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-700 hover:text-slate-950'
                 }`}
-                id="lang-toggle-en"
               >
-                 EN
+                <Instagram className="h-[18px] w-[18px]" strokeWidth={1.75} />
+              </a>
+
+              {/* Subtle Hairline Divider */}
+              <span
+                aria-hidden="true"
+                className={`hidden sm:inline-block h-4 w-px ${
+                  theme === 'dark' ? 'bg-slate-800' : 'bg-slate-300'
+                }`}
+              />
+
+              {/* Unboxed ID | EN Language Toggle */}
+              <div className="flex items-center gap-1.5 text-xs tracking-wide whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={() => onLangChange('id')}
+                  id="lang-toggle-id"
+                  className={`py-1 transition-colors cursor-pointer ${
+                    currentLang === 'id'
+                      ? theme === 'dark'
+                        ? 'font-bold text-white'
+                        : 'font-bold text-slate-950'
+                      : theme === 'dark'
+                        ? 'font-medium text-slate-500 hover:text-slate-200'
+                        : 'font-medium text-slate-400 hover:text-slate-800'
+                  }`}
+                >
+                  ID
+                </button>
+                <span
+                  aria-hidden="true"
+                  className={theme === 'dark' ? 'text-slate-700' : 'text-slate-300'}
+                >
+                  |
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onLangChange('en')}
+                  id="lang-toggle-en"
+                  className={`py-1 transition-colors cursor-pointer ${
+                    currentLang === 'en'
+                      ? theme === 'dark'
+                        ? 'font-bold text-white'
+                        : 'font-bold text-slate-950'
+                      : theme === 'dark'
+                        ? 'font-medium text-slate-500 hover:text-slate-200'
+                        : 'font-medium text-slate-400 hover:text-slate-800'
+                  }`}
+                >
+                  EN
+                </button>
+              </div>
+
+              {/* Icon-Only Theme Switcher (Unboxed) */}
+              {onThemeToggle && (
+                <button
+                  type="button"
+                  onClick={onThemeToggle}
+                  title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                  aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                  id="theme-toggle-button"
+                  className={`p-1 transition-colors cursor-pointer ${
+                    theme === 'dark'
+                      ? 'text-slate-300 hover:text-white'
+                      : 'text-slate-700 hover:text-slate-950'
+                  }`}
+                >
+                  {theme === 'dark' ? (
+                    <Sun className="h-[18px] w-[18px]" strokeWidth={1.75} />
+                  ) : (
+                    <Moon className="h-[18px] w-[18px]" strokeWidth={1.75} />
+                  )}
+                </button>
+              )}
+
+              {/* Mobile Hamburger Toggle */}
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                aria-expanded={mobileMenuOpen}
+                aria-label={mobileMenuOpen ? 'Tutup menu' : 'Buka menu'}
+                className={`md:hidden p-1 transition-colors cursor-pointer ${
+                  theme === 'dark'
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-700 hover:text-slate-950'
+                }`}
+              >
+                {mobileMenuOpen ? (
+                  <X className="h-5 w-5" strokeWidth={1.75} />
+                ) : (
+                  <Menu className="h-5 w-5" strokeWidth={1.75} />
+                )}
               </button>
             </div>
           )}
         </div>
       </div>
+
+      {/* Mobile Dropdown Nav for Home View */}
+      <AnimatePresence>
+        {currentView === 'home' && mobileMenuOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            className={`md:hidden border-t px-4 py-3 ${
+              theme === 'dark'
+                ? 'border-slate-800 bg-slate-950/95'
+                : 'border-slate-200 bg-white/95'
+            }`}
+          >
+            <nav aria-label="Mobile Navigation" className="flex flex-col">
+              {landingNavItems.map((item) => {
+                const isActive = activeLandingNav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleLandingNavClick(item)}
+                    className={`flex items-center justify-between py-2.5 text-sm font-medium border-b last:border-b-0 transition-colors text-left cursor-pointer ${
+                      theme === 'dark' ? 'border-slate-800/80' : 'border-slate-100'
+                    } ${
+                      isActive
+                        ? theme === 'dark'
+                          ? 'text-white font-semibold'
+                          : 'text-slate-950 font-semibold'
+                        : theme === 'dark'
+                          ? 'text-slate-400'
+                          : 'text-slate-600'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className={`h-[2px] w-6 ${
+                          theme === 'dark' ? 'bg-white' : 'bg-slate-900'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+              <div
+                className={`sm:hidden flex items-center gap-5 pt-3 mt-1 border-t ${
+                  theme === 'dark' ? 'border-slate-800/80' : 'border-slate-200'
+                }`}
+              >
+                <a
+                  href="https://wa.me/6285921095666"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`inline-flex items-center gap-2 text-xs font-medium ${
+                    theme === 'dark' ? 'text-slate-300 hover:text-white' : 'text-slate-700 hover:text-slate-950'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  >
+                    <path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" />
+                    <path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" />
+                  </svg>
+                  <span>WhatsApp</span>
+                </a>
+                <a
+                  href="https://www.instagram.com/gmagency.id/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`inline-flex items-center gap-2 text-xs font-medium ${
+                    theme === 'dark' ? 'text-slate-300 hover:text-white' : 'text-slate-700 hover:text-slate-950'
+                  }`}
+                >
+                  <Instagram className="h-4 w-4" strokeWidth={1.75} />
+                  <span>Instagram</span>
+                </a>
+              </div>
+            </nav>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </header>
 
       {/* ROLE-SCOPED ADMIN SIDEBAR (Super Admin & All Admin SHP Roles, hidden on Login Portal) */}

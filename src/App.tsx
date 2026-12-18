@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import ProductCard from './components/ProductCard';
+import TestimonialsCarousel from './components/TestimonialsCarousel';
 import CheckoutModal from './components/CheckoutModal';
 import AdminPanel from './components/AdminPanel';
 import AdminShpPanel from './components/AdminShpPanel';
@@ -19,9 +20,9 @@ import { TRANSLATIONS } from './lib/translations';
 import { initGlobalAutoSync } from './utils/autoSyncManager';
 import { getViewAsShpSlot, setViewAsShpSlot, updateStoredAccessToken, requestWithCurrentSession, type AuthUser } from './lib/auth';
 import { ADMIN_LOGIN_PATH, getAdminPortalPath, getShopeeAdminRoute, isAdminPortalPath } from './utils/adminRoutes';
-import { MessageSquare, Phone, MapPin, Mail, Clock, ShieldCheck, Heart, AlertCircle, Shield, Award, Sparkles, CheckCircle2, UserCheck, ArrowRight, Zap } from 'lucide-react';
+import { Phone, MapPin, Mail, ShieldCheck, Heart, AlertCircle, Shield, Award, UserCheck, ArrowRight, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { RevealFadeUp, RevealScale, RevealStaggerContainer, RevealStaggerItem } from './components/RevealMotion';
+import { RevealFadeUp, RevealStaggerContainer, RevealStaggerItem } from './components/RevealMotion';
 import { GM_LOGO_DATA_URI, GM_LOGO_LOCAL_512 } from './utils/gmLogoAsset';
 
 export default function App() {
@@ -313,49 +314,44 @@ export default function App() {
               theme={theme}
             />
 
-            {/* TRUST & ADVANTAGES SECTION — 4 PILLARS WITH REVEAL MOTION */}
+            {/* TRUST & ADVANTAGES SECTION — ARCHITECTURAL HAIRLINE GRID */}
             <section className={`border-b transition-colors duration-300 py-14 sm:py-16 ${
-              theme === 'dark' ? 'bg-[#090e24] border-slate-800/80' : 'bg-slate-100/70 border-slate-200'
+              theme === 'dark' ? 'bg-[#080c1c] border-slate-800/80' : 'bg-slate-50 border-slate-200'
             }`} id="landing-trust-pillars">
               <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-                {/* Section Header with Reveal */}
-                <RevealFadeUp className="text-center max-w-2xl mx-auto mb-10 space-y-2">
-                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-widest border ${
-                    theme === 'dark' 
-                      ? 'bg-blue-950/40 text-blue-400 border-blue-900/40' 
-                      : 'bg-blue-50 text-blue-700 border-blue-200'
+                <RevealFadeUp className="max-w-2xl mb-10 space-y-2">
+                  <p className={`text-xs font-semibold uppercase tracking-[0.16em] ${
+                    theme === 'dark' ? 'text-slate-400' : 'text-slate-500'
                   }`}>
-                    <Sparkles className="h-3.5 w-3.5 text-blue-500" />
-                    <span>{currentLang === 'id' ? 'KEUNGGULAN UTAMA GM' : 'CORE GM ADVANTAGES'}</span>
-                  </span>
-                  <h3 className={`text-2xl sm:text-3xl font-black font-sans tracking-tight ${
+                    {currentLang === 'id' ? 'Standar Operasional GM Agency' : 'GM Agency Operational Standards'}
+                  </p>
+                  <h3 className={`text-2xl sm:text-3xl font-extrabold font-sans tracking-tight [text-wrap:balance] ${
                     theme === 'dark' ? 'text-white' : 'text-slate-900'
                   }`}>
-                    {currentLang === 'id' 
-                      ? 'Kenapa Ribuan Brand Memilih GM Agency?' 
-                      : 'Why Thousands of Brands Trust GM Agency?'}
+                    {currentLang === 'id'
+                      ? 'Kenapa Ribuan Brand Memilih GM Agency?'
+                      : 'Why Thousands of Brands Choose GM Agency'}
                   </h3>
-                  <p className={`text-xs sm:text-sm font-sans leading-relaxed ${
+                  <p className={`text-sm font-sans leading-relaxed ${
                     theme === 'dark' ? 'text-slate-400' : 'text-slate-600'
                   }`}>
                     {currentLang === 'id'
-                      ? 'Layanan reputasi digital dengan standar manual ketat, kepatuhan platform 100%, dan garansi perlindungan penuh.'
-                      : 'Enterprise-grade reputation services built on strict manual protocols, 100% compliance, and full retention warranties.'}
+                      ? 'Layanan manajemen reputasi digital dengan pengerjaan manual ketat, kepatuhan platform, dan perlindungan penuh.'
+                      : 'Digital reputation services built on strict manual execution, platform compliance, and full retention coverage.'}
                   </p>
                 </RevealFadeUp>
 
-                {/* 4 Pillars Grid with Staggered Scroll Reveal */}
-                <RevealStaggerContainer className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                  {/* Pillar 1 */}
-                  <RevealStaggerItem className={`p-6 rounded-2xl border transition-all duration-300 group ${
-                    theme === 'dark'
-                      ? 'bg-slate-900/60 border-slate-800/90 hover:border-emerald-500/50 hover:bg-slate-900'
-                      : 'bg-white border-slate-200 hover:border-emerald-500/50 hover:shadow-lg'
-                  }`}>
-                    <div className="h-11 w-11 rounded-xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                      <UserCheck className="h-5 w-5" />
+                <RevealStaggerContainer className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 rounded-xl border divide-y sm:divide-y-0 lg:divide-x overflow-hidden ${
+                  theme === 'dark'
+                    ? 'bg-[#0b1122] border-slate-800/90 divide-slate-800/90'
+                    : 'bg-white border-slate-200 divide-slate-200'
+                }`}>
+                  <RevealStaggerItem className="p-6 sm:p-7 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-xs font-semibold text-blue-500 tabular-nums">01</span>
+                      <UserCheck className={`h-4 w-4 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`} />
                     </div>
-                    <h4 className={`text-sm font-black mb-1.5 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                    <h4 className={`text-sm font-bold ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                       {currentLang === 'id' ? '100% Real Human / Manual' : '100% Real Human / Manual'}
                     </h4>
                     <p className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -365,16 +361,12 @@ export default function App() {
                     </p>
                   </RevealStaggerItem>
 
-                  {/* Pillar 2 */}
-                  <RevealStaggerItem className={`p-6 rounded-2xl border transition-all duration-300 group ${
-                    theme === 'dark'
-                      ? 'bg-slate-900/60 border-slate-800/90 hover:border-amber-500/50 hover:bg-slate-900'
-                      : 'bg-white border-slate-200 hover:border-amber-500/50 hover:shadow-lg'
-                  }`}>
-                    <div className="h-11 w-11 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                      <Award className="h-5 w-5" />
+                  <RevealStaggerItem className="p-6 sm:p-7 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-xs font-semibold text-blue-500 tabular-nums">02</span>
+                      <Award className={`h-4 w-4 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`} />
                     </div>
-                    <h4 className={`text-sm font-black mb-1.5 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                    <h4 className={`text-sm font-bold ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                       {currentLang === 'id' ? 'Garansi Retensi Penuh' : 'Full Retention Guarantee'}
                     </h4>
                     <p className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -384,16 +376,12 @@ export default function App() {
                     </p>
                   </RevealStaggerItem>
 
-                  {/* Pillar 3 */}
-                  <RevealStaggerItem className={`p-6 rounded-2xl border transition-all duration-300 group ${
-                    theme === 'dark'
-                      ? 'bg-slate-900/60 border-slate-800/90 hover:border-blue-500/50 hover:bg-slate-900'
-                      : 'bg-white border-slate-200 hover:border-blue-500/50 hover:shadow-lg'
-                  }`}>
-                    <div className="h-11 w-11 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                      <Shield className="h-5 w-5" />
+                  <RevealStaggerItem className="p-6 sm:p-7 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-xs font-semibold text-blue-500 tabular-nums">03</span>
+                      <Shield className={`h-4 w-4 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`} />
                     </div>
-                    <h4 className={`text-sm font-black mb-1.5 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                    <h4 className={`text-sm font-bold ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                       {currentLang === 'id' ? 'Privasi 100% Terjaga' : '100% Private & Confidential'}
                     </h4>
                     <p className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -403,16 +391,12 @@ export default function App() {
                     </p>
                   </RevealStaggerItem>
 
-                  {/* Pillar 4 */}
-                  <RevealStaggerItem className={`p-6 rounded-2xl border transition-all duration-300 group ${
-                    theme === 'dark'
-                      ? 'bg-slate-900/60 border-slate-800/90 hover:border-purple-500/50 hover:bg-slate-900'
-                      : 'bg-white border-slate-200 hover:border-purple-500/50 hover:shadow-lg'
-                  }`}>
-                    <div className="h-11 w-11 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                      <Zap className="h-5 w-5" />
+                  <RevealStaggerItem className="p-6 sm:p-7 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-xs font-semibold text-blue-500 tabular-nums">04</span>
+                      <Zap className={`h-4 w-4 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`} />
                     </div>
-                    <h4 className={`text-sm font-black mb-1.5 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                    <h4 className={`text-sm font-bold ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                       {currentLang === 'id' ? 'Monitoring & Transparan' : 'Live Monitoring & Reports'}
                     </h4>
                     <p className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -428,24 +412,21 @@ export default function App() {
             {/* Services Catalogue Section Grid with Scroll Reveal */}
             <div 
               ref={servicesSectionRef} 
-              className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 scroll-mt-12"
+              className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 scroll-mt-16"
               id="services-catalogue"
             >
-              {/* Grid Header with Reveal Motion */}
-              <RevealFadeUp className="text-center max-w-3xl mx-auto mb-10 space-y-2">
-                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-widest border ${
-                  theme === 'dark' 
-                    ? 'bg-blue-950/40 text-blue-400 border-blue-900/40' 
-                    : 'bg-blue-50 text-blue-700 border-blue-200'
+              <RevealFadeUp className="max-w-3xl mb-10 space-y-2">
+                <p className={`text-xs font-semibold uppercase tracking-[0.16em] ${
+                  theme === 'dark' ? 'text-slate-400' : 'text-slate-500'
                 }`}>
-                  {currentLang === 'id' ? 'KATALOG DIGITAL RESMI' : 'OFFICIAL DIGITAL CATALOGUE'}
-                </span>
-                <h2 className={`text-2xl sm:text-3xl font-black font-sans tracking-tight uppercase ${
+                  {currentLang === 'id' ? 'Katalog Digital Resmi' : 'Official Digital Catalogue'}
+                </p>
+                <h2 className={`text-2xl sm:text-3xl font-extrabold font-sans tracking-tight [text-wrap:balance] ${
                   theme === 'dark' ? 'text-white' : 'text-slate-900'
                 }`}>
                   {t.productsTitle}
                 </h2>
-                <p className={`font-sans leading-relaxed text-xs sm:text-sm ${
+                <p className={`font-sans leading-relaxed text-sm ${
                   theme === 'dark' ? 'text-slate-400' : 'text-slate-600'
                 }`}>
                   {t.productsSub}
@@ -478,131 +459,103 @@ export default function App() {
               )}
             </div>
 
-            {/* HOW IT WORKS / 3-STEP ORDERING WORKFLOW SECTION WITH REVEAL MOTION */}
+            {/* Interactive Client Testimonials & Evidence Gallery */}
+            <TestimonialsCarousel currentLang={currentLang} theme={theme} />
+
+            {/* HOW IT WORKS / 3-STEP ORDERING WORKFLOW SECTION */}
             <section className={`border-t transition-colors duration-300 py-16 sm:py-20 ${
-              theme === 'dark' ? 'bg-[#050814] border-slate-900' : 'bg-slate-100/60 border-slate-200'
+              theme === 'dark' ? 'bg-[#050814] border-slate-800/80' : 'bg-slate-50 border-slate-200'
             }`} id="landing-workflow">
               <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-                {/* Workflow Header with Reveal */}
-                <RevealFadeUp className="text-center max-w-2xl mx-auto mb-12 space-y-2">
-                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-widest border ${
-                    theme === 'dark' 
-                      ? 'bg-emerald-950/40 text-emerald-400 border-emerald-900/40' 
-                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                <RevealFadeUp className="max-w-2xl mb-10 space-y-2">
+                  <p className={`text-xs font-semibold uppercase tracking-[0.16em] ${
+                    theme === 'dark' ? 'text-slate-400' : 'text-slate-500'
                   }`}>
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                    <span>{currentLang === 'id' ? 'CARA KERJA CEPAT' : 'SIMPLE WORKFLOW'}</span>
-                  </span>
-                  <h3 className={`text-2xl sm:text-3xl font-black font-sans tracking-tight ${
+                    {currentLang === 'id' ? 'Alur Pemesanan' : 'Ordering Workflow'}
+                  </p>
+                  <h3 className={`text-2xl sm:text-3xl font-extrabold font-sans tracking-tight [text-wrap:balance] ${
                     theme === 'dark' ? 'text-white' : 'text-slate-900'
                   }`}>
-                    {currentLang === 'id' 
-                      ? '3 Langkah Mudah Memulai Kampanye' 
-                      : '3 Simple Steps to Start Your Campaign'}
+                    {currentLang === 'id'
+                      ? '3 Langkah Memulai Kampanye'
+                      : '3 Steps to Start Your Campaign'}
                   </h3>
-                  <p className={`text-xs sm:text-sm font-sans leading-relaxed ${
+                  <p className={`text-sm font-sans leading-relaxed ${
                     theme === 'dark' ? 'text-slate-400' : 'text-slate-600'
                   }`}>
                     {currentLang === 'id'
-                      ? 'Tanpa proses rumit. Mulai dalam hitungan menit dan pantau hasil pesanan Anda secara nyata.'
-                      : 'No hassle. Get started in minutes and track verifiable campaign outcomes.'}
+                      ? 'Mulai dalam hitungan menit dan pantau hasil pengerjaan secara transparan.'
+                      : 'Get started in minutes and track verifiable campaign outcomes.'}
                   </p>
                 </RevealFadeUp>
 
-                {/* 3 Step Cards with Staggered Scroll Reveal */}
-                <RevealStaggerContainer className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8">
-                  {/* Step 1 */}
-                  <RevealStaggerItem className={`relative p-6 sm:p-7 rounded-2xl border transition-all duration-300 ${
-                    theme === 'dark' ? 'bg-slate-900/70 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
-                  }`}>
-                    <div className="flex items-center justify-between mb-4">
-                      <span className="text-2xl font-black text-blue-500 font-mono">01</span>
-                      <span className={`text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-1 rounded-full ${
-                        theme === 'dark' ? 'bg-blue-950/60 text-blue-400' : 'bg-blue-50 text-blue-600'
-                      }`}>
-                        {currentLang === 'id' ? 'PILIH' : 'SELECT'}
-                      </span>
-                    </div>
-                    <h4 className={`text-base font-black mb-2 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                <RevealStaggerContainer className={`grid grid-cols-1 md:grid-cols-3 rounded-xl border divide-y md:divide-y-0 md:divide-x overflow-hidden ${
+                  theme === 'dark'
+                    ? 'bg-[#0b1122] border-slate-800/90 divide-slate-800/90'
+                    : 'bg-white border-slate-200 divide-slate-200'
+                }`}>
+                  <RevealStaggerItem className="p-6 sm:p-8 space-y-3">
+                    <span className="block font-mono text-sm font-bold text-blue-500 tabular-nums">01</span>
+                    <h4 className={`text-base font-bold ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                       {currentLang === 'id' ? 'Pilih Layanan & Target' : 'Select Service & Target'}
                     </h4>
-                    <p className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                    <p className={`text-xs sm:text-sm leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
                       {currentLang === 'id'
-                        ? 'Pilih layanan yang Anda perlukan di katalog, tentukan jumlah pcs, dan masukkan link target atau nomor kontak.'
+                        ? 'Pilih layanan di katalog, tentukan jumlah pcs, dan masukkan link target atau nomor kontak.'
                         : 'Browse our catalogue, specify quantity in pcs, and provide your target URL or contact details.'}
                     </p>
                   </RevealStaggerItem>
 
-                  {/* Step 2 */}
-                  <RevealStaggerItem className={`relative p-6 sm:p-7 rounded-2xl border transition-all duration-300 ${
-                    theme === 'dark' ? 'bg-slate-900/70 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
-                  }`}>
-                    <div className="flex items-center justify-between mb-4">
-                      <span className="text-2xl font-black text-emerald-500 font-mono">02</span>
-                      <span className={`text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-1 rounded-full ${
-                        theme === 'dark' ? 'bg-emerald-950/60 text-emerald-400' : 'bg-emerald-50 text-emerald-600'
-                      }`}>
-                        {currentLang === 'id' ? 'BAYAR QRIS' : 'PAY QRIS'}
-                      </span>
-                    </div>
-                    <h4 className={`text-base font-black mb-2 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                  <RevealStaggerItem className="p-6 sm:p-8 space-y-3">
+                    <span className="block font-mono text-sm font-bold text-blue-500 tabular-nums">02</span>
+                    <h4 className={`text-base font-bold ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                       {currentLang === 'id' ? 'Bayar Otomatis QRIS' : 'Automated QRIS Checkout'}
                     </h4>
-                    <p className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                    <p className={`text-xs sm:text-sm leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
                       {currentLang === 'id'
-                        ? 'Pindai barcode QRIS otomatis dengan aplikasi pembayaran atau m-banking Anda, lalu konfirmasi instan via WhatsApp.'
-                        : 'Scan the dynamic QRIS code with any mobile banking or e-wallet, then confirm directly via official WhatsApp.'}
+                        ? 'Pindai QRIS dengan aplikasi e-wallet atau mobile banking Anda, lalu konfirmasi via WhatsApp.'
+                        : 'Scan the QRIS code with any mobile banking or e-wallet, then confirm via official WhatsApp.'}
                     </p>
                   </RevealStaggerItem>
 
-                  {/* Step 3 */}
-                  <RevealStaggerItem className={`relative p-6 sm:p-7 rounded-2xl border transition-all duration-300 ${
-                    theme === 'dark' ? 'bg-slate-900/70 border-slate-800' : 'bg-white border-slate-200 shadow-sm'
-                  }`}>
-                    <div className="flex items-center justify-between mb-4">
-                      <span className="text-2xl font-black text-purple-500 font-mono">03</span>
-                      <span className={`text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-1 rounded-full ${
-                        theme === 'dark' ? 'bg-purple-950/60 text-purple-400' : 'bg-purple-50 text-purple-600'
-                      }`}>
-                        {currentLang === 'id' ? 'SELESAI' : 'COMPLETE'}
-                      </span>
-                    </div>
-                    <h4 className={`text-base font-black mb-2 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                  <RevealStaggerItem className="p-6 sm:p-8 space-y-3">
+                    <span className="block font-mono text-sm font-bold text-blue-500 tabular-nums">03</span>
+                    <h4 className={`text-base font-bold ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                       {currentLang === 'id' ? 'Eksekusi Manual & Selesai' : 'Manual Delivery & Proof'}
                     </h4>
-                    <p className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                    <p className={`text-xs sm:text-sm leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
                       {currentLang === 'id'
-                        ? 'Tim jaringan GM Agency langsung menjalankan tugas manual secara natural dan mengirimkan tautan rekap pengerjaan.'
-                        : 'Our manual network executes the campaign naturally and delivers complete report links upon completion.'}
+                        ? 'Tim GM Agency menjalankan tugas secara manual dan mengirimkan tautan rekap pengerjaan.'
+                        : 'Our manual network executes the campaign naturally and delivers complete report links.'}
                     </p>
                   </RevealStaggerItem>
                 </RevealStaggerContainer>
 
-                {/* Bottom CTA Banner with Reveal */}
-                <RevealFadeUp delay={0.2} className={`mt-12 p-6 sm:p-8 rounded-3xl border flex flex-col sm:flex-row items-center justify-between gap-6 ${
-                  theme === 'dark' 
-                    ? 'bg-gradient-to-r from-blue-950/40 via-indigo-950/30 to-purple-950/40 border-blue-900/40' 
-                    : 'bg-gradient-to-r from-blue-50 via-indigo-50/50 to-purple-50 border-blue-200'
+                {/* Clean Architectural CTA Bar */}
+                <RevealFadeUp delay={0.12} className={`mt-10 p-6 sm:p-8 rounded-xl border flex flex-col sm:flex-row items-center justify-between gap-6 ${
+                  theme === 'dark'
+                    ? 'bg-[#0b1122] border-slate-800/90'
+                    : 'bg-white border-slate-200'
                 }`}>
                   <div className="space-y-1 text-center sm:text-left">
-                    <h4 className={`text-lg font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                      {currentLang === 'id' 
-                        ? 'Siap Meningkatkan Reputasi Bisnis Anda Hari Ini?' 
-                        : 'Ready to Elevate Your Business Reputation Today?'}
-                    </h4>
-                    <p className={`text-xs sm:text-sm ${theme === 'dark' ? 'text-slate-300' : 'text-slate-600'}`}>
+                    <h4 className={`text-lg font-bold ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
                       {currentLang === 'id'
-                        ? 'Konsultasi gratis bersama tim spesialis reputasi GM Agency melalui WhatsApp resmi.'
-                        : 'Free consultation with GM Agency reputation specialists on official WhatsApp.'}
+                        ? 'Butuh Penawaran Khusus untuk Skala Bisnis atau Korporasi?'
+                        : 'Need a Custom Proposal for Your Business or Enterprise?'}
+                    </h4>
+                    <p className={`text-xs sm:text-sm ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+                      {currentLang === 'id'
+                        ? 'Konsultasi langsung bersama tim spesialis reputasi GM Agency melalui WhatsApp resmi.'
+                        : 'Consult directly with GM Agency reputation specialists via official WhatsApp.'}
                     </p>
                   </div>
                   <a
                     href="https://wa.me/6285921095666?text=Halo%20GM%20Agency%2C%20saya%20ingin%20konsultasi%20layanan%20reputasi%20digital."
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-lg shadow-blue-600/20 transition-all active:scale-95 flex items-center gap-2 shrink-0 cursor-pointer"
+                    className="px-6 py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs sm:text-sm transition-colors active:scale-95 flex items-center gap-2 shrink-0 cursor-pointer whitespace-nowrap"
                   >
-                    <span>{currentLang === 'id' ? 'Konsultasi Sekarang' : 'Consult Now'}</span>
+                    <span>{currentLang === 'id' ? 'Konsultasi WhatsApp' : 'Consult on WhatsApp'}</span>
                     <ArrowRight className="h-4 w-4" />
                   </a>
                 </RevealFadeUp>
@@ -664,11 +617,14 @@ export default function App() {
 
       {/* 3. Global Static Footer */}
       {currentView === 'home' && (
-        <footer className={`transition-colors duration-300 font-sans mt-auto ${
-          theme === 'dark' 
-            ? 'bg-slate-950 text-slate-400 border-t border-slate-900' 
-            : 'bg-slate-100 text-slate-600 border-t border-slate-200'
-        }`}>
+        <footer
+          id="landing-about"
+          className={`scroll-mt-16 transition-colors duration-300 font-sans mt-auto ${
+            theme === 'dark' 
+              ? 'bg-slate-950 text-slate-400 border-t border-slate-900' 
+              : 'bg-slate-100 text-slate-600 border-t border-slate-200'
+          }`}
+        >
           <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
             <RevealFadeUp className={`grid grid-cols-1 md:grid-cols-12 gap-8 pb-10 border-b ${
               theme === 'dark' ? 'border-slate-900' : 'border-slate-200'
@@ -700,13 +656,11 @@ export default function App() {
                     : 'Leading professional reputation managers, local SEO optimization, and compliant organic engagement digital services.'
                   }
                 </p>
-                <div className={`flex items-center gap-2.5 text-xs font-bold w-fit px-3.5 py-1.5 rounded-full border ${
-                  theme === 'dark' 
-                    ? 'text-blue-400 bg-blue-950/40 border-blue-900/30' 
-                    : 'text-blue-600 bg-blue-50 border-blue-100'
+                <div className={`flex items-center gap-2 text-xs font-semibold ${
+                  theme === 'dark' ? 'text-slate-300' : 'text-slate-700'
                 }`}>
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>100% LEGAL & COMPLIANT SERVICES</span>
+                  <ShieldCheck className="h-4 w-4 text-blue-500 shrink-0" />
+                  <span>100% Legal & Compliant Services</span>
                 </div>
               </div>
 

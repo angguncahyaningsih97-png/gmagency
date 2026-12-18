@@ -531,7 +531,7 @@ export default function Hero({ currentLang, onExploreClick, theme = 'dark' }: He
                         <div className={`h-2 w-20 rounded mb-1.5 ${isDark ? 'bg-slate-700' : 'bg-slate-200'}`} />
                         <div className={`h-1.5 w-full rounded ${isDark ? 'bg-slate-800' : 'bg-slate-150'}`} />
                       </div>
-                      <span className="text-[9px] bg-rose-500/20 text-rose-500 px-2 py-0.5 rounded-full font-bold uppercase animate-pulse">Deleting</span>
+                      <span className="text-[9px] bg-rose-500/15 text-rose-500 px-2 py-0.5 rounded font-bold uppercase">Deleting</span>
                     </div>
                     <div className="text-[11px] text-emerald-500 font-semibold flex items-center gap-1.5">
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />

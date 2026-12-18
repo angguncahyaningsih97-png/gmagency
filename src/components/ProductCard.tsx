@@ -160,8 +160,8 @@ export default function ProductCard({ product, currentLang, onCheckoutClick, the
       }`}
       id={`product-card-${product.id}`}
     >
-      {/* Decorative Top Hover Border Glow Line */}
-      <div className={`absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-500 via-emerald-400 to-indigo-500 transform transition-transform duration-500 origin-left z-20 ${
+      {/* Top Hover Accent Line */}
+      <div className={`absolute top-0 left-0 right-0 h-[2px] bg-blue-600 transform transition-transform duration-300 origin-left z-20 ${
         isMobileFocused ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
       }`} />
 
@@ -227,29 +227,28 @@ export default function ProductCard({ product, currentLang, onCheckoutClick, the
         <div className={`flex gap-2 mt-auto pt-3 border-t ${
           isDark ? 'border-slate-800/60' : 'border-slate-100'
         }`}>
-          {/* Direct WhatsApp with Official Branding and Pulsing Glow */}
           <a
             href={getWhatsAppLink()}
             target="_blank"
             rel="noopener noreferrer"
-            className={`flex-1 py-2 bg-gradient-to-r from-[#25D366] to-[#128C7E] text-white rounded-lg text-[10px] font-extrabold text-center flex items-center justify-center gap-1.5 transition-all duration-300 shadow-md shadow-emerald-500/10 hover:shadow-lg hover:shadow-emerald-500/25 hover:brightness-105 active:scale-95 cursor-pointer border border-emerald-500/30 ${
-              isMobileFocused ? 'ring-2 ring-emerald-400 animate-pulse' : ''
+            className={`flex-1 py-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-lg text-[10px] font-bold text-center flex items-center justify-center gap-1.5 transition-colors active:scale-95 cursor-pointer ${
+              isMobileFocused ? 'ring-2 ring-emerald-400' : ''
             }`}
             id={`product-wa-btn-${product.id}`}
           >
-            <WhatsAppLogo className="h-3.5 w-3.5 shrink-0 fill-white drop-shadow-sm" />
+            <WhatsAppLogo className="h-3.5 w-3.5 shrink-0 fill-white" />
             <span>Consult</span>
           </a>
 
-          {/* Premium Instant Checkout Button */}
+          {/* Instant Checkout Button */}
           <button
             onClick={() => onCheckoutClick(product)}
-            className={`flex-1 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-lg text-[10px] font-extrabold text-center flex items-center justify-center gap-1.5 transition-all duration-300 shadow-md shadow-blue-500/10 hover:shadow-lg hover:shadow-blue-500/25 hover:brightness-105 active:scale-95 cursor-pointer border border-blue-600/30 ${
-              isMobileFocused ? 'ring-2 ring-blue-400 animate-pulse' : ''
+            className={`flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-bold text-center flex items-center justify-center gap-1.5 transition-colors active:scale-95 cursor-pointer ${
+              isMobileFocused ? 'ring-2 ring-blue-400' : ''
             }`}
             id={`product-checkout-btn-${product.id}`}
           >
-            <ShoppingCart className="h-3.5 w-3.5 shrink-0 drop-shadow-sm" />
+            <ShoppingCart className="h-3.5 w-3.5 shrink-0" />
             <span>{t.checkoutNow}</span>
           </button>
         </div>
