@@ -6,8 +6,9 @@
 /// <reference types="vite/client" />
 
 import { createClient } from '@supabase/supabase-js';
-import { Product, Order, DashboardStats, ShopeeOrder, MapsReview, ReportMap, HeroStatsConfig } from '../types';
+import { Product, Order, DashboardStats, ShopeeOrder, MapsReview, ReportMap, HeroStatsConfig, TestimonialItem } from '../types';
 import { INITIAL_PRODUCTS } from '../data/initialProducts';
+import { INITIAL_TESTIMONIALS } from '../data/initialTestimonials';
 import { getAuthHeaders, getFreshAuthHeaders, requestWithCurrentSession, requestWithSessionFallback, resolveActiveInputerIdentity, getSlotIndicatorName } from './auth';
 import { getShopeeOrderFormattedText } from '../utils/formatHelpers';
 
@@ -1158,93 +1159,47 @@ export async function dbCreateProduct(product: Partial<Product>): Promise<Produc
     created_at: product.created_at || new Date().toISOString()
   };
 
-  let savedProduct = newProduct;
-
-  try {
-    const response = await fetch('/api/products', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-      body: JSON.stringify(newProduct),
-    });
-    if (response.ok) {
-      const contentType = response.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        const data = await response.json();
-        savedProduct = data as Product;
-      }
-    }
-  } catch (err) {
-    console.warn('Failed to save product to local API, saving to Supabase & LocalStorage:', err);
+  const response = await requestWithSessionFallback('/api/products', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(newProduct),
+  });
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => null);
+    throw new Error(errBody?.error || `Gagal menambah katalog (HTTP ${response.status}).`);
   }
 
+  const savedProduct = (await response.json()) as Product;
   updateLocalStorageProduct(savedProduct);
-  const currentList = getLocalProducts();
-  await syncCatalogProductsToSupabase(currentList);
   return savedProduct;
 }
 
 export async function dbUpdateProduct(id: string, product: Partial<Product>): Promise<Product> {
-  let updatedProduct: Product | null = null;
-
-  try {
-    const response = await fetch(`/api/products/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-      body: JSON.stringify(product),
-    });
-    if (response.ok) {
-      const contentType = response.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        const data = await response.json();
-        updatedProduct = data as Product;
-        updateLocalStorageProduct(updatedProduct);
-      }
-    }
-  } catch (err) {
-    console.warn('Failed to update product via API, falling back to Supabase & LocalStorage:', err);
+  const response = await requestWithSessionFallback(`/api/products/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(product),
+  });
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => null);
+    throw new Error(errBody?.error || `Gagal memperbarui katalog (HTTP ${response.status}).`);
   }
 
-  const list = getLocalProducts();
-  const index = list.findIndex(p => p.id === id);
-  if (index !== -1) {
-    const merged = {
-      ...list[index],
-      ...(updatedProduct || {}),
-      ...product,
-      price: product.price !== undefined ? Number(product.price) : list[index].price
-    } as Product;
-    list[index] = merged;
-    try {
-      localStorage.setItem('gmsolution_local_products', JSON.stringify(list));
-    } catch (e) {
-      console.warn('Failed to save updated products list to localStorage:', e);
-    }
-    await syncCatalogProductsToSupabase(list);
-    return merged;
-  }
-
-  if (updatedProduct) {
-    const currentList = getLocalProducts();
-    await syncCatalogProductsToSupabase(currentList);
-    return updatedProduct;
-  }
-
-  throw new Error('Product not found');
+  const updatedProduct = (await response.json()) as Product;
+  updateLocalStorageProduct(updatedProduct);
+  return updatedProduct;
 }
 
 export async function dbDeleteProduct(id: string): Promise<boolean> {
-  try {
-    await fetch(`/api/products/${id}`, {
-      method: 'DELETE',
-      headers: { ...getAuthHeaders() },
-    });
-  } catch (err) {
-    console.warn('Failed to delete product via API, deleting from Supabase & LocalStorage:', err);
+  const response = await requestWithSessionFallback(`/api/products/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => null);
+    throw new Error(errBody?.error || `Gagal menghapus katalog (HTTP ${response.status}).`);
   }
 
   deleteLocalStorageProduct(id);
-  const updatedList = getLocalProducts();
-  await syncCatalogProductsToSupabase(updatedList);
   try {
     if (catalogSupabase) {
       await catalogSupabase.from('products').delete().eq('id', id);
@@ -1371,6 +1326,179 @@ export async function dbSaveHeroStats(config: Partial<HeroStatsConfig>): Promise
   }
 
   return updated;
+}
+
+export const TESTIMONIALS_MANIFEST_FILE = 'testimonials.json';
+export const TESTIMONIALS_STORAGE_KEY = 'gm_testimonials_cms';
+
+function sanitizeClientTestimonials(raw: any): TestimonialItem[] {
+  if (!Array.isArray(raw)) return [];
+  const validCategories = new Set(['takedown', 'reviews', 'corporate']);
+  return raw
+    .filter((item) => item && typeof item === 'object' && typeof item.image === 'string' && item.image.trim().length > 0)
+    .map((item, idx) => ({
+      id: String(item.id || `testi-${Date.now()}-${idx}`).trim(),
+      image: String(item.image).trim(),
+      category: validCategories.has(String(item.category))
+        ? (String(item.category) as 'takedown' | 'reviews' | 'corporate')
+        : 'reviews',
+      alt: String(item.alt || 'Testimoni klien GM Agency').trim(),
+      created_at: item.created_at ? String(item.created_at) : undefined,
+    }));
+}
+
+export function getLocalTestimonials(): TestimonialItem[] {
+  try {
+    const raw = localStorage.getItem(TESTIMONIALS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return sanitizeClientTestimonials(parsed);
+      }
+    }
+  } catch {}
+  return [...INITIAL_TESTIMONIALS];
+}
+
+export async function dbGetTestimonials(): Promise<TestimonialItem[]> {
+  if (catalogSupabase) {
+    try {
+      const { data: pubData } = catalogSupabase.storage
+        .from(CATALOG_BUCKET_NAME)
+        .getPublicUrl(TESTIMONIALS_MANIFEST_FILE);
+      if (pubData?.publicUrl) {
+        const res = await fetch(`${pubData.publicUrl}?t=${Date.now()}`, { cache: 'no-store' });
+        if (res.ok) {
+          const sanitized = sanitizeClientTestimonials(await res.json());
+          try {
+            localStorage.setItem(TESTIMONIALS_STORAGE_KEY, JSON.stringify(sanitized));
+          } catch {}
+          return sanitized;
+        }
+      }
+    } catch {}
+  }
+
+  try {
+    const res = await fetch(`/api/testimonials?_t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const sanitized = sanitizeClientTestimonials(await res.json());
+        try {
+          localStorage.setItem(TESTIMONIALS_STORAGE_KEY, JSON.stringify(sanitized));
+        } catch {}
+        return sanitized;
+      }
+    }
+  } catch {}
+
+  return getLocalTestimonials();
+}
+
+export async function dbSaveTestimonials(items: TestimonialItem[]): Promise<TestimonialItem[]> {
+  const sanitized = sanitizeClientTestimonials(items);
+  try {
+    localStorage.setItem(TESTIMONIALS_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {}
+
+  try {
+    const res = await requestWithSessionFallback('/api/testimonials', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: sanitized }),
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      throw new Error(errBody?.error || `Gagal menyimpan CMS Testimoni (HTTP ${res.status}).`);
+    }
+  } catch (err) {
+    console.warn('Failed to save testimonials via API:', err);
+  }
+
+  if (catalogSupabase) {
+    try {
+      const blob = new Blob([JSON.stringify(sanitized, null, 2)], { type: 'application/json' });
+      await catalogSupabase.storage
+        .from(CATALOG_BUCKET_NAME)
+        .upload(TESTIMONIALS_MANIFEST_FILE, blob, {
+          contentType: 'application/json',
+          cacheControl: '0',
+          upsert: true,
+        });
+    } catch (err) {
+      console.warn('Failed to sync testimonials.json to Supabase Storage:', err);
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('gm-testimonials-updated', { detail: sanitized }));
+  }
+
+  return sanitized;
+}
+
+export async function dbUploadTestimonialImage(file: File): Promise<string> {
+  const rawExt = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const fileExt = rawExt || 'png';
+  const safeBase = file.name
+    .replace(/\.[^/.]+$/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32) || 'proof';
+  const objectPath = `testimonials/${Date.now()}-${safeBase}.${fileExt}`;
+
+  // 1. Primary upload to dedicated Catalog Supabase bucket 'katalog-image/testimonials/...'
+  if (catalogSupabase) {
+    try {
+      const { data, error } = await catalogSupabase.storage
+        .from(CATALOG_BUCKET_NAME)
+        .upload(objectPath, file, {
+          cacheControl: '3600',
+          contentType: file.type || `image/${fileExt === 'jpg' ? 'jpeg' : fileExt}`,
+          upsert: true,
+        });
+
+      if (!error && data) {
+        const { data: pub } = catalogSupabase.storage
+          .from(CATALOG_BUCKET_NAME)
+          .getPublicUrl(objectPath);
+        if (pub?.publicUrl) return pub.publicUrl;
+      }
+    } catch (err) {
+      console.warn('Direct testimonial upload to Supabase Storage failed:', err);
+    }
+  }
+
+  // 2. Fallback upload through Express backend (Supabase Storage / disk uploads)
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar'));
+    reader.readAsDataURL(file);
+  });
+
+  try {
+    const res = await requestWithSessionFallback('/api/testimonials/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: file.name,
+        contentType: file.type || `image/${fileExt}`,
+        base64Data: dataUrl,
+      }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.url) return String(json.url);
+    }
+  } catch (err) {
+    console.warn('Backend testimonial image upload fallback failed:', err);
+  }
+
+  // 3. Final compressed base64 fallback
+  return await compressAndResizeImage(file, 1000, 1400, 0.85);
 }
 
 

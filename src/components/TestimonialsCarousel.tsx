@@ -6,139 +6,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { ArrowLeft, ArrowRight, X, ShieldCheck } from 'lucide-react';
-import type { Language } from '../types';
+import type { Language, TestimonialCategory, TestimonialItem } from '../types';
+import {
+  getLocalTestimonials,
+  dbGetTestimonials,
+  TESTIMONIALS_STORAGE_KEY,
+} from '../lib/supabase';
 
-export type TestimonialCategory = 'all' | 'takedown' | 'reviews' | 'corporate';
-
-export interface TestimonialItem {
-  id: string;
-  image: string;
-  category: Exclude<TestimonialCategory, 'all'>;
-  alt: string;
-}
-
-export const CURATED_TESTIMONIALS: TestimonialItem[] = [
-  {
-    id: 'testi-06',
-    image: '/assets/testimonials/testi-06-1gmtK9nC.jpg',
-    category: 'takedown',
-    alt: 'Testimoni klien layanan takedown GM Agency',
-  },
-  {
-    id: 'testi-68',
-    image: '/assets/testimonials/testi-68-1C76e7pB.jpg',
-    category: 'corporate',
-    alt: 'Bukti pengerjaan proyek korporasi GM Agency',
-  },
-  {
-    id: 'testi-50',
-    image: '/assets/testimonials/testi-50-1uSitFCy.png',
-    category: 'reviews',
-    alt: 'Hasil ulasan Google Maps GM Agency',
-  },
-  {
-    id: 'testi-05',
-    image: '/assets/testimonials/testi-05-15epPDKM.jpg',
-    category: 'takedown',
-    alt: 'Konfirmasi keberhasilan takedown akun klien',
-  },
-  {
-    id: 'testi-57',
-    image: '/assets/testimonials/testi-57-1_-jZaeC.jpg',
-    category: 'corporate',
-    alt: 'Dokumentasi transaksi klien enterprise GM Agency',
-  },
-  {
-    id: 'testi-12',
-    image: '/assets/testimonials/testi-12-1X5O4Se4.png',
-    category: 'reviews',
-    alt: 'Testimoni klien layanan ulasan klinik Google Maps',
-  },
-  {
-    id: 'testi-02',
-    image: '/assets/testimonials/testi-02-1zhGHmK3.jpg',
-    category: 'takedown',
-    alt: 'Ulasan puas klien takedown sosial media',
-  },
-  {
-    id: 'testi-62',
-    image: '/assets/testimonials/testi-62-1M_2S9Fv.jpg',
-    category: 'reviews',
-    alt: 'Bukti ulasan Google Play Store GM Agency',
-  },
-  {
-    id: 'testi-03',
-    image: '/assets/testimonials/testi-03-1cr-aqk6.jpg',
-    category: 'takedown',
-    alt: 'Testimoni penyelesaian report akun GM Agency',
-  },
-  {
-    id: 'testi-66',
-    image: '/assets/testimonials/testi-66-1eC3RsQU.jpg',
-    category: 'corporate',
-    alt: 'Bukti kampanye voting klien GM Agency',
-  },
-  {
-    id: 'testi-22',
-    image: '/assets/testimonials/testi-22-1_E12jOO.png',
-    category: 'reviews',
-    alt: 'Testimoni repeat order klien F&B Google Maps',
-  },
-  {
-    id: 'testi-40',
-    image: '/assets/testimonials/testi-40-1PFnkSJg.png',
-    category: 'corporate',
-    alt: 'Percakapan klien langganan harian GM Agency',
-  },
-  {
-    id: 'testi-01',
-    image: '/assets/testimonials/testi-01-14tcYnSc.jpg',
-    category: 'takedown',
-    alt: 'Konfirmasi penghapusan ulasan negatif Maps',
-  },
-  {
-    id: 'testi-52',
-    image: '/assets/testimonials/testi-52-13MrJpy1.png',
-    category: 'reviews',
-    alt: 'Bukti ulasan klien hospitality GM Agency',
-  },
-  {
-    id: 'testi-04',
-    image: '/assets/testimonials/testi-04-12d5Qkf-.jpg',
-    category: 'takedown',
-    alt: 'Testimoni klien report massal GM Agency',
-  },
-  {
-    id: 'testi-30',
-    image: '/assets/testimonials/testi-30-1FuLYH7E.png',
-    category: 'reviews',
-    alt: 'Testimoni repeat order ulasan Tripadvisor',
-  },
-  {
-    id: 'testi-16',
-    image: '/assets/testimonials/testi-16-11qqMXDc.png',
-    category: 'corporate',
-    alt: 'Bukti konfirmasi order klien GM Agency',
-  },
-  {
-    id: 'testi-10',
-    image: '/assets/testimonials/testi-10-1l8dlOq9.png',
-    category: 'reviews',
-    alt: 'Laporan hasil ulasan toko ritel GM Agency',
-  },
-  {
-    id: 'testi-34',
-    image: '/assets/testimonials/testi-34-1kYGP-Hm.png',
-    category: 'reviews',
-    alt: 'Testimoni klien optimasi Google Maps Jakarta',
-  },
-  {
-    id: 'testi-56',
-    image: '/assets/testimonials/testi-56-1fXE8NQA.png',
-    category: 'corporate',
-    alt: 'Rekap pengerjaan klien perhotelan GM Agency',
-  },
-];
+export type { TestimonialCategory, TestimonialItem };
 
 interface TestimonialsCarouselProps {
   currentLang: Language;
@@ -152,6 +27,7 @@ export default function TestimonialsCarousel({
   const isDark = theme === 'dark';
   const prefersReducedMotion = useReducedMotion();
 
+  const [items, setItems] = useState<TestimonialItem[]>(() => getLocalTestimonials());
   const [category, setCategory] = useState<TestimonialCategory>('all');
   const [activeIndex, setActiveIndex] = useState(0);
   const [lightboxItem, setLightboxItem] = useState<TestimonialItem | null>(null);
@@ -160,10 +36,47 @@ export default function TestimonialsCarousel({
 
   const trackRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    let mounted = true;
+    dbGetTestimonials()
+      .then((remote) => {
+        if (mounted && Array.isArray(remote)) {
+          setItems(remote);
+          setBrokenIds({});
+        }
+      })
+      .catch(() => {});
+
+    const handleUpdated = (e: Event) => {
+      const customEvent = e as CustomEvent<TestimonialItem[]>;
+      if (Array.isArray(customEvent.detail)) {
+        setItems(customEvent.detail);
+      } else {
+        setItems(getLocalTestimonials());
+      }
+      setBrokenIds({});
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === TESTIMONIALS_STORAGE_KEY) {
+        setItems(getLocalTestimonials());
+        setBrokenIds({});
+      }
+    };
+
+    window.addEventListener('gm-testimonials-updated', handleUpdated);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      mounted = false;
+      window.removeEventListener('gm-testimonials-updated', handleUpdated);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
   const filteredItems = React.useMemo(() => {
-    if (category === 'all') return CURATED_TESTIMONIALS;
-    return CURATED_TESTIMONIALS.filter((item) => item.category === category);
-  }, [category]);
+    if (category === 'all') return items;
+    return items.filter((item) => item.category === category);
+  }, [category, items]);
 
   const total = filteredItems.length;
   const safeIndex = total > 0 ? Math.min(activeIndex, total - 1) : 0;
@@ -175,7 +88,7 @@ export default function TestimonialsCarousel({
       const wrapped = ((index % total) + total) % total;
       const slide = container.querySelector<HTMLElement>(`[data-slide-idx="${wrapped}"]`);
       if (slide) {
-        const edgeInset = window.innerWidth >= 640 ? 28 : 16;
+        const edgeInset = window.innerWidth >= 640 ? 56 : 28;
         container.scrollTo({
           left: Math.max(0, slide.offsetLeft - edgeInset),
           behavior: prefersReducedMotion ? 'auto' : 'smooth',
@@ -199,7 +112,8 @@ export default function TestimonialsCarousel({
     if (!container) return;
     const slides = Array.from(container.querySelectorAll<HTMLElement>('[data-slide-idx]'));
     if (slides.length === 0) return;
-    const currentLeft = container.scrollLeft;
+    const edgeInset = window.innerWidth >= 640 ? 56 : 28;
+    const currentLeft = container.scrollLeft + edgeInset;
     let closestIdx = 0;
     let closestDist = Infinity;
     for (let i = 0; i < slides.length; i++) {
@@ -295,148 +209,142 @@ export default function TestimonialsCarousel({
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between md:justify-end gap-5">
-            <nav
-              aria-label={currentLang === 'id' ? 'Filter kategori testimoni' : 'Filter testimonials'}
-              className="flex items-center gap-5 overflow-x-auto no-scrollbar"
+          <nav
+            aria-label={currentLang === 'id' ? 'Filter kategori testimoni' : 'Filter testimonials'}
+            className="flex items-center gap-5 overflow-x-auto no-scrollbar"
+          >
+            {filterTabs.map((tab) => {
+              const active = category === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleCategoryChange(tab.id)}
+                  className={`relative pb-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                    active
+                      ? isDark
+                        ? 'text-white'
+                        : 'text-slate-900'
+                      : isDark
+                        ? 'text-slate-400 hover:text-slate-200'
+                        : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2px] bg-blue-600"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Pure Screenshot Gallery Slider with Smooth Edge Fade & Floating Glassmorphism Controls */}
+        <div className="relative mt-8">
+          {filteredItems.length === 0 ? (
+            <div
+              className={`flex h-52 items-center justify-center rounded-xl border border-dashed text-sm ${
+                isDark
+                  ? 'border-slate-800 bg-slate-950/60 text-slate-400'
+                  : 'border-slate-200 bg-slate-50 text-slate-500'
+              }`}
             >
-              {filterTabs.map((tab) => {
-                const active = category === tab.id;
-                return (
+              {currentLang === 'id'
+                ? 'Belum ada foto testimoni pada kategori ini.'
+                : 'No testimonial screenshots in this category yet.'}
+            </div>
+          ) : (
+            <>
+              {/* Smooth Non-Smearing Edge Dissolve Track (Sharp Cards Inside Safe Padding) */}
+              <div
+                ref={trackRef}
+                onScroll={handleTrackScroll}
+                className="flex items-center gap-4 sm:gap-5 overflow-x-auto snap-x snap-mandatory no-scrollbar py-2 px-7 sm:px-14"
+                style={{
+                  WebkitMaskImage:
+                    'linear-gradient(to right, transparent 0%, black 44px, black calc(100% - 44px), transparent 100%)',
+                  maskImage:
+                    'linear-gradient(to right, transparent 0%, black 44px, black calc(100% - 44px), transparent 100%)',
+                }}
+              >
+                {filteredItems.map((item, idx) => (
                   <button
-                    key={tab.id}
+                    key={item.id}
                     type="button"
-                    onClick={() => handleCategoryChange(tab.id)}
-                    className={`relative pb-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                      active
-                        ? isDark
-                          ? 'text-white'
-                          : 'text-slate-900'
-                        : isDark
-                          ? 'text-slate-400 hover:text-slate-200'
-                          : 'text-slate-500 hover:text-slate-900'
+                    data-slide-idx={idx}
+                    onClick={() => {
+                      setActiveIndex(idx);
+                      setLightboxItem(item);
+                    }}
+                    aria-label={item.alt}
+                    className={`group relative flex-none h-[380px] sm:h-[430px] snap-start rounded-xl border overflow-hidden transition-transform duration-200 hover:-translate-y-1 cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                      isDark
+                        ? 'border-slate-800 bg-slate-950 hover:border-slate-600'
+                        : 'border-slate-200 bg-slate-50 hover:border-slate-400 shadow-sm'
                     }`}
                   >
-                    <span>{tab.label}</span>
-                    {active && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-x-0 bottom-0 h-[2px] bg-blue-600"
+                    {brokenIds[item.id] ? (
+                      <div
+                        className={`flex h-full w-[220px] flex-col items-center justify-center p-6 text-center ${
+                          isDark ? 'bg-slate-900 text-slate-400' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        <ShieldCheck className="mb-2 h-6 w-6 text-blue-500" />
+                        <span className="text-xs font-medium">{item.alt}</span>
+                      </div>
+                    ) : (
+                      <img
+                        src={item.image}
+                        alt={item.alt}
+                        referrerPolicy="no-referrer"
+                        loading={idx < 5 ? 'eager' : 'lazy'}
+                        onError={() =>
+                          setBrokenIds((m) => ({ ...m, [item.id]: true }))
+                        }
+                        className="h-full w-auto max-w-none block object-contain transition-transform duration-300 group-hover:scale-[1.015]"
                       />
                     )}
                   </button>
-                );
-              })}
-            </nav>
+                ))}
+              </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => scrollToSlide(safeIndex - 1)}
-                aria-label={currentLang === 'id' ? 'Sebelumnya' : 'Previous'}
-                className={`flex h-10 w-10 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                  isDark
-                    ? 'border-slate-800 bg-slate-900/70 text-slate-200 hover:bg-slate-800 hover:text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 hover:text-slate-950'
-                }`}
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToSlide(safeIndex + 1)}
-                aria-label={currentLang === 'id' ? 'Berikutnya' : 'Next'}
-                className={`flex h-10 w-10 items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                  isDark
-                    ? 'border-slate-800 bg-slate-900/70 text-slate-200 hover:bg-slate-800 hover:text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 hover:text-slate-950'
-                }`}
-              >
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Pure Screenshot Gallery Slider with Left & Right Glassmorphism Blur Edges */}
-        <div className="relative mt-8">
-          <div
-            ref={trackRef}
-            onScroll={handleTrackScroll}
-            className="flex items-center gap-4 sm:gap-5 overflow-x-auto snap-x snap-mandatory no-scrollbar py-2 px-4 sm:px-7"
-          >
-            {filteredItems.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                data-slide-idx={idx}
-                onClick={() => {
-                  setActiveIndex(idx);
-                  setLightboxItem(item);
-                }}
-                aria-label={item.alt}
-                className={`group relative flex-none h-[380px] sm:h-[430px] snap-start rounded-xl border overflow-hidden transition-transform duration-200 hover:-translate-y-1 cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                  isDark
-                    ? 'border-slate-800 bg-slate-950 hover:border-slate-600'
-                    : 'border-slate-200 bg-slate-50 hover:border-slate-400 shadow-sm'
-                }`}
-              >
-                {brokenIds[item.id] ? (
-                  <div
-                    className={`flex h-full w-[220px] flex-col items-center justify-center p-6 text-center ${
-                      isDark ? 'bg-slate-900 text-slate-400' : 'bg-slate-100 text-slate-600'
+              {total > 1 && (
+                <>
+                  {/* Floating Glassmorphism Previous Button (Left Edge) */}
+                  <button
+                    type="button"
+                    onClick={() => scrollToSlide(safeIndex - 1)}
+                    aria-label={currentLang === 'id' ? 'Sebelumnya' : 'Previous'}
+                    className={`absolute left-1.5 sm:left-2.5 top-1/2 -translate-y-1/2 z-20 flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full border backdrop-blur-md transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                      isDark
+                        ? 'border-white/15 bg-slate-900/70 text-slate-100 shadow-[0_8px_24px_rgba(0,0,0,0.45)] hover:bg-slate-800/85'
+                        : 'border-slate-200/90 bg-white/80 text-slate-800 shadow-[0_8px_24px_rgba(15,23,42,0.12)] hover:bg-white'
                     }`}
                   >
-                    <ShieldCheck className="mb-2 h-6 w-6 text-blue-500" />
-                    <span className="text-xs font-medium">{item.alt}</span>
-                  </div>
-                ) : (
-                  <img
-                    src={item.image}
-                    alt={item.alt}
-                    referrerPolicy="no-referrer"
-                    loading={idx < 5 ? 'eager' : 'lazy'}
-                    onError={() =>
-                      setBrokenIds((m) => ({ ...m, [item.id]: true }))
-                    }
-                    className="h-full w-auto max-w-none block object-contain transition-transform duration-300 group-hover:scale-[1.015]"
-                  />
-                )}
-              </button>
-            ))}
-          </div>
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
 
-          {/* Left Glassmorphism Frosted Blur Edge */}
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-y-0 left-0 z-10 w-10 sm:w-24 backdrop-blur-md ${
-              isDark
-                ? 'bg-gradient-to-r from-[#070b19]/85 via-slate-900/35 to-transparent'
-                : 'bg-gradient-to-r from-white/85 via-slate-100/35 to-transparent'
-            }`}
-            style={{
-              WebkitMaskImage:
-                'linear-gradient(to right, black 0%, rgba(0,0,0,0.75) 45%, transparent 100%)',
-              maskImage:
-                'linear-gradient(to right, black 0%, rgba(0,0,0,0.75) 45%, transparent 100%)',
-            }}
-          />
-
-          {/* Right Glassmorphism Frosted Blur Edge */}
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-y-0 right-0 z-10 w-12 sm:w-28 backdrop-blur-md ${
-              isDark
-                ? 'bg-gradient-to-l from-[#070b19]/90 via-slate-900/40 to-transparent'
-                : 'bg-gradient-to-l from-white/90 via-slate-100/40 to-transparent'
-            }`}
-            style={{
-              WebkitMaskImage:
-                'linear-gradient(to left, black 0%, rgba(0,0,0,0.75) 45%, transparent 100%)',
-              maskImage:
-                'linear-gradient(to left, black 0%, rgba(0,0,0,0.75) 45%, transparent 100%)',
-            }}
-          />
+                  {/* Floating Glassmorphism Next Button (Right Edge) */}
+                  <button
+                    type="button"
+                    onClick={() => scrollToSlide(safeIndex + 1)}
+                    aria-label={currentLang === 'id' ? 'Berikutnya' : 'Next'}
+                    className={`absolute right-1.5 sm:right-2.5 top-1/2 -translate-y-1/2 z-20 flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full border backdrop-blur-md transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                      isDark
+                        ? 'border-white/15 bg-slate-900/70 text-slate-100 shadow-[0_8px_24px_rgba(0,0,0,0.45)] hover:bg-slate-800/85'
+                        : 'border-slate-200/90 bg-white/80 text-slate-800 shadow-[0_8px_24px_rgba(15,23,42,0.12)] hover:bg-white'
+                    }`}
+                  >
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </>
+              )}
+            </>
+          )}
         </div>
 
         {/* Minimal Hairline Progress Bar */}

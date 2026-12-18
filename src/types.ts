@@ -114,4 +114,13 @@ export interface HeroStatsConfig {
   updated_at?: string;
 }
 
+export type TestimonialCategory = 'all' | 'takedown' | 'reviews' | 'corporate';
+
+export interface TestimonialItem {
+  id: string;
+  image: string;
+  category: Exclude<TestimonialCategory, 'all'>;
+  alt: string;
+  created_at?: string;
+}
 

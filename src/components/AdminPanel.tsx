@@ -7,7 +7,8 @@ import { SheetAssignmentField } from './SheetAssignmentField';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { jsPDF } from 'jspdf';
-import { Product, Order, Language, PaymentStatus, DashboardStats, ShopeeOrder, MapsReview, ReportMap, HeroStatsConfig } from '../types';
+import { Product, Order, Language, PaymentStatus, DashboardStats, ShopeeOrder, MapsReview, ReportMap, HeroStatsConfig, TestimonialItem } from '../types';
+import { INITIAL_TESTIMONIALS } from '../data/initialTestimonials';
 import { TRANSLATIONS } from '../lib/translations';
 import { 
   dbGetProducts, dbCreateProduct, dbUpdateProduct, dbDeleteProduct,
@@ -17,6 +18,7 @@ import {
   dbGetReportMaps, dbCreateReportMap, dbUpdateReportMap, dbDeleteReportMap,
   dbUploadProductImage, getShopeeOrderFormattedText,
   dbGetHeroStats, dbSaveHeroStats, DEFAULT_HERO_STATS, getLocalHeroStats,
+  dbGetTestimonials, dbSaveTestimonials, dbUploadTestimonialImage, getLocalTestimonials,
   clearSupabaseCache
 } from '../lib/supabase';
 import { getAdminShpLogs, clearAdminShpLogs, AdminShpLog, logAdminShpAction } from '../utils/adminshpLogs';
@@ -300,11 +302,21 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
   const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState(false);
 
   // Settings view nested tab states
-  const [activeSettingsTab, setActiveSettingsTab] = useState<'products' | 'hero_stats' | 'qris_config' | 'app_install'>('products');
+  const [activeSettingsTab, setActiveSettingsTab] = useState<'products' | 'hero_stats' | 'testimonials' | 'qris_config' | 'app_install'>('products');
 
   // CMS Hero Stats state (Count Delivery & Customers)
   const [heroStatsForm, setHeroStatsForm] = useState<HeroStatsConfig>(() => getLocalHeroStats());
   const [isSavingHeroStats, setIsSavingHeroStats] = useState(false);
+
+  // CMS Testimonials state
+  const [testimonialsList, setTestimonialsList] = useState<TestimonialItem[]>(() => getLocalTestimonials());
+  const [testiUploadCategory, setTestiUploadCategory] = useState<'takedown' | 'reviews' | 'corporate'>('reviews');
+  const [testiFilterCat, setTestiFilterCat] = useState<'all' | 'takedown' | 'reviews' | 'corporate'>('all');
+  const [testiUrlInput, setTestiUrlInput] = useState('');
+  const [isUploadingTestimonials, setIsUploadingTestimonials] = useState(false);
+  const [isSavingTestimonials, setIsSavingTestimonials] = useState(false);
+  const [testiDragActive, setTestiDragActive] = useState(false);
+  const [testiPreviewItem, setTestiPreviewItem] = useState<TestimonialItem | null>(null);
 
   // Custom credentials state for adminshp1..4
   const [adminshpCreds, setAdminshpCreds] = useState<Record<string, { username: string; password: string }>>(() => {
@@ -488,6 +500,14 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
       window.dispatchEvent(new PopStateEvent('popstate'));
       setTimeout(() => { isTabClicking.current = false; }, 50);
     };
+    const onNavigateTestimonials = () => {
+      isTabClicking.current = true;
+      setActiveTab('settings');
+      setActiveSettingsTab('testimonials');
+      window.history.pushState(null, '', '/superadmin/settings');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      setTimeout(() => { isTabClicking.current = false; }, 50);
+    };
     const onNavigateQris = () => {
       isTabClicking.current = true;
       setActiveTab('settings');
@@ -514,6 +534,7 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
     window.addEventListener('admin-navigate-keuangan', onNavigateKeuangan);
     window.addEventListener('admin-navigate-katalog', onNavigateKatalog);
     window.addEventListener('admin-navigate-hero-stats', onNavigateHeroStats);
+    window.addEventListener('admin-navigate-testimonials', onNavigateTestimonials);
     window.addEventListener('admin-navigate-qris', onNavigateQris);
     window.addEventListener('admin-navigate-app-install', onNavigateAppInstall);
 
@@ -527,6 +548,7 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
       window.removeEventListener('admin-navigate-keuangan', onNavigateKeuangan);
       window.removeEventListener('admin-navigate-katalog', onNavigateKatalog);
       window.removeEventListener('admin-navigate-hero-stats', onNavigateHeroStats);
+      window.removeEventListener('admin-navigate-testimonials', onNavigateTestimonials);
       window.removeEventListener('admin-navigate-qris', onNavigateQris);
       window.removeEventListener('admin-navigate-app-install', onNavigateAppInstall);
     };
@@ -1078,14 +1100,15 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
         await triggerBotWorkerAutoSync(true);
       }
 
-      const [prodsRes, ordsRes, shopeeRes, mapsRes, statsRes, reportMapsRes, heroStatsRes] = await Promise.allSettled([
+      const [prodsRes, ordsRes, shopeeRes, mapsRes, statsRes, reportMapsRes, heroStatsRes, testiRes] = await Promise.allSettled([
         dbGetProducts(500, forceRefresh),
         dbGetOrders(10000, forceRefresh),
         dbGetShopeeOrders(50000, forceRefresh),
         dbGetMapsReviews(50000, forceRefresh),
         dbGetDashboardStats(),
         dbGetReportMaps(50000, forceRefresh),
-        dbGetHeroStats()
+        dbGetHeroStats(),
+        dbGetTestimonials()
       ]);
 
       if (prodsRes.status === 'fulfilled') setProducts(prodsRes.value);
@@ -1096,6 +1119,9 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
       if (reportMapsRes.status === 'fulfilled') setReportMaps(reportMapsRes.value);
       if (heroStatsRes.status === 'fulfilled' && heroStatsRes.value) {
         setHeroStatsForm(heroStatsRes.value);
+      }
+      if (testiRes.status === 'fulfilled' && Array.isArray(testiRes.value)) {
+        setTestimonialsList(testiRes.value);
       }
 
       const errors: string[] = [];
@@ -3922,6 +3948,7 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
                     <span className="text-xs font-bold text-blue-600 mt-0.5">
                       {activeSettingsTab === 'products' ? 'Layanan & Produk'
                         : activeSettingsTab === 'hero_stats' ? 'CMS Count Delivery'
+                        : activeSettingsTab === 'testimonials' ? 'CMS Testimoni'
                         : activeSettingsTab === 'qris_config' ? 'Konfigurasi QRIS'
                         : 'Pasang Aplikasi'}
                     </span>
@@ -3963,6 +3990,20 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
                   >
                     <TrendingUp className="h-4 w-4 shrink-0" />
                     <span>CMS Count Delivery</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveSettingsTab('testimonials')}
+                    className={`px-4 py-3 text-xs font-bold rounded-xl transition-all flex items-center gap-2.5 cursor-pointer lg:w-full text-left ${
+                      activeSettingsTab === 'testimonials'
+                        ? 'bg-blue-600 text-white shadow-md shadow-blue-600/10'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                    id="sidebar-btn-cms-testimonials"
+                  >
+                    <ImageIcon className="h-4 w-4 shrink-0" />
+                    <span>CMS Testimoni</span>
                   </button>
 
                   <button
@@ -4050,6 +4091,22 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
                       >
                         <TrendingUp className="h-4 w-4 shrink-0" />
                         <span>CMS Count Delivery</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSettingsTab('testimonials');
+                          setIsSettingsMenuOpen(false);
+                        }}
+                        className={`w-full px-4 py-3 text-xs font-bold rounded-xl transition-all flex items-center gap-2.5 cursor-pointer text-left ${
+                          activeSettingsTab === 'testimonials'
+                            ? 'bg-blue-600 text-white shadow-md'
+                            : 'text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        <ImageIcon className="h-4 w-4 shrink-0" />
+                        <span>CMS Testimoni</span>
                       </button>
 
                       <button
@@ -4464,6 +4521,443 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
                       </button>
                     </div>
                   </form>
+                </div>
+              )}
+
+              {activeSettingsTab === 'testimonials' && (
+                <div className="bg-white rounded-2xl border border-slate-100 p-6 shadow-sm space-y-6" id="cms-testimonials-panel">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                    <div className="space-y-1">
+                      <h3 className="text-base font-black text-slate-900 font-sans uppercase tracking-tight flex items-center gap-2">
+                        <ImageIcon className="h-5 w-5 text-blue-600" />
+                        CMS Galeri Testimoni Klien
+                      </h3>
+                      <p className="text-xs text-slate-500 font-medium font-sans">
+                        Unggah, urutkan, dan kelompokkan foto tangkapan layar testimoni ke database &amp; Supabase Storage agar langsung tampil di halaman utama.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isSavingTestimonials || isUploadingTestimonials}
+                        onClick={async () => {
+                          setIsSavingTestimonials(true);
+                          try {
+                            const restored = await dbSaveTestimonials([...INITIAL_TESTIMONIALS]);
+                            setTestimonialsList(restored);
+                            toast.success('Galeri testimoni dipulihkan ke 20 foto bawaan & tersimpan.');
+                          } catch (err: any) {
+                            toast.error(err?.message || 'Gagal memulihkan daftar default.');
+                          } finally {
+                            setIsSavingTestimonials(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Pulihkan Default</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Multi-Upload & Drop Zone */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setTestiDragActive(true);
+                      }}
+                      onDragLeave={() => setTestiDragActive(false)}
+                      onDrop={async (e) => {
+                        e.preventDefault();
+                        setTestiDragActive(false);
+                        const files = Array.from(e.dataTransfer.files || []).filter((f) =>
+                          f.type.startsWith('image/')
+                        );
+                        if (!files.length) {
+                          toast.error('Hanya file gambar (PNG/JPG/WEBP) yang didukung.');
+                          return;
+                        }
+                        setIsUploadingTestimonials(true);
+                        try {
+                          const uploaded: TestimonialItem[] = [];
+                          for (const file of files) {
+                            const url = await dbUploadTestimonialImage(file);
+                            uploaded.push({
+                              id: `testi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                              image: url,
+                              category: testiUploadCategory,
+                              alt: `Testimoni klien GM Agency (${testiUploadCategory})`,
+                              created_at: new Date().toISOString(),
+                            });
+                          }
+                          const nextList = [...uploaded, ...testimonialsList];
+                          const saved = await dbSaveTestimonials(nextList);
+                          setTestimonialsList(saved);
+                          toast.success(`${uploaded.length} foto testimoni berhasil diunggah & disimpan!`);
+                        } catch (err: any) {
+                          toast.error(err?.message || 'Gagal mengunggah foto testimoni.');
+                        } finally {
+                          setIsUploadingTestimonials(false);
+                        }
+                      }}
+                      className={`lg:col-span-7 rounded-2xl border-2 border-dashed p-5 transition-colors flex flex-col justify-center ${
+                        testiDragActive
+                          ? 'border-blue-500 bg-blue-50/70'
+                          : 'border-slate-200 bg-slate-50/70 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <div className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+                            <Upload className="h-4 w-4 text-blue-600" />
+                            <span>Unggah Foto Testimoni (Bisa Banyak Sekaligus)</span>
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Seret &amp; lepas screenshot ke sini atau klik tombol pilih file (PNG, JPG, WEBP).
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <select
+                            value={testiUploadCategory}
+                            onChange={(e) =>
+                              setTestiUploadCategory(
+                                e.target.value as 'takedown' | 'reviews' | 'corporate'
+                              )
+                            }
+                            aria-label="Kategori foto yang akan diunggah"
+                            className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          >
+                            <option value="reviews">Maps &amp; App</option>
+                            <option value="takedown">Takedown</option>
+                            <option value="corporate">Korporasi</option>
+                          </select>
+
+                          <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer">
+                            <Plus className="h-4 w-4" />
+                            <span>
+                              {isUploadingTestimonials ? 'Mengunggah...' : 'Pilih Foto'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              disabled={isUploadingTestimonials}
+                              className="hidden"
+                              onChange={async (e) => {
+                                const files = Array.from(e.target.files || []);
+                                e.target.value = '';
+                                if (!files.length) return;
+                                setIsUploadingTestimonials(true);
+                                try {
+                                  const uploaded: TestimonialItem[] = [];
+                                  for (const file of files) {
+                                    const url = await dbUploadTestimonialImage(file);
+                                    uploaded.push({
+                                      id: `testi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                      image: url,
+                                      category: testiUploadCategory,
+                                      alt: `Testimoni klien GM Agency (${testiUploadCategory})`,
+                                      created_at: new Date().toISOString(),
+                                    });
+                                  }
+                                  const nextList = [...uploaded, ...testimonialsList];
+                                  const saved = await dbSaveTestimonials(nextList);
+                                  setTestimonialsList(saved);
+                                  toast.success(
+                                    `${uploaded.length} foto testimoni berhasil diunggah & disimpan!`
+                                  );
+                                } catch (err: any) {
+                                  toast.error(err?.message || 'Gagal mengunggah foto testimoni.');
+                                } finally {
+                                  setIsUploadingTestimonials(false);
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Quick Add by Image URL */}
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const cleanUrl = testiUrlInput.trim();
+                        if (!cleanUrl) {
+                          toast.error('Masukkan URL foto terlebih dahulu.');
+                          return;
+                        }
+                        setIsSavingTestimonials(true);
+                        try {
+                          const nextItem: TestimonialItem = {
+                            id: `testi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            image: cleanUrl,
+                            category: testiUploadCategory,
+                            alt: `Testimoni klien GM Agency (${testiUploadCategory})`,
+                            created_at: new Date().toISOString(),
+                          };
+                          const saved = await dbSaveTestimonials([nextItem, ...testimonialsList]);
+                          setTestimonialsList(saved);
+                          setTestiUrlInput('');
+                          toast.success('Foto URL berhasil ditambahkan & disimpan.');
+                        } catch (err: any) {
+                          toast.error(err?.message || 'Gagal menyimpan URL foto.');
+                        } finally {
+                          setIsSavingTestimonials(false);
+                        }
+                      }}
+                      className="lg:col-span-5 rounded-2xl border border-slate-200 bg-slate-50/70 p-5 flex flex-col justify-center gap-2.5"
+                    >
+                      <label className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                        <Link2 className="h-3.5 w-3.5 text-blue-600" />
+                        <span>Atau Tambah Via Link Gambar</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="url"
+                          value={testiUrlInput}
+                          onChange={(e) => setTestiUrlInput(e.target.value)}
+                          placeholder="https://... atau /assets/..."
+                          className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                        <button
+                          type="submit"
+                          disabled={isSavingTestimonials}
+                          className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                        >
+                          Tambah
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {/* Category Filter Tabs & Total Count */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(
+                        [
+                          { id: 'all', label: 'Semua', count: testimonialsList.length },
+                          {
+                            id: 'takedown',
+                            label: 'Takedown',
+                            count: testimonialsList.filter((t) => t.category === 'takedown').length,
+                          },
+                          {
+                            id: 'reviews',
+                            label: 'Maps & App',
+                            count: testimonialsList.filter((t) => t.category === 'reviews').length,
+                          },
+                          {
+                            id: 'corporate',
+                            label: 'Korporasi',
+                            count: testimonialsList.filter((t) => t.category === 'corporate').length,
+                          },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setTestiFilterCat(tab.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            testiFilterCat === tab.id
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {tab.label} ({tab.count})
+                        </button>
+                      ))}
+                    </div>
+
+                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                      Tersinkron ke Cloud &amp; Database
+                    </span>
+                  </div>
+
+                  {/* Gallery Grid */}
+                  {(() => {
+                    const visibleItems =
+                      testiFilterCat === 'all'
+                        ? testimonialsList
+                        : testimonialsList.filter((item) => item.category === testiFilterCat);
+                    if (visibleItems.length === 0) {
+                      return (
+                        <div className="py-12 text-center border border-dashed border-slate-200 rounded-2xl text-xs text-slate-500">
+                          Belum ada foto testimoni di kategori ini. Unggah foto di atas untuk menambahkannya.
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
+                        {visibleItems.map((item) => {
+                          const globalIndex = testimonialsList.findIndex((x) => x.id === item.id);
+                          return (
+                            <div
+                              key={item.id}
+                              className="group rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden flex flex-col"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setTestiPreviewItem(item)}
+                                className="relative h-48 w-full bg-slate-900/5 overflow-hidden cursor-zoom-in flex items-center justify-center border-b border-slate-200"
+                              >
+                                <img
+                                  src={item.image}
+                                  alt={item.alt}
+                                  referrerPolicy="no-referrer"
+                                  loading="lazy"
+                                  className="h-full w-full object-contain"
+                                />
+                              </button>
+
+                              <div className="p-2.5 space-y-2 bg-white">
+                                <select
+                                  value={item.category}
+                                  disabled={isSavingTestimonials}
+                                  onChange={async (e) => {
+                                    const nextCat = e.target.value as
+                                      | 'takedown'
+                                      | 'reviews'
+                                      | 'corporate';
+                                    const nextList = testimonialsList.map((x) =>
+                                      x.id === item.id ? { ...x, category: nextCat } : x
+                                    );
+                                    setTestimonialsList(nextList);
+                                    setIsSavingTestimonials(true);
+                                    try {
+                                      await dbSaveTestimonials(nextList);
+                                      toast.success('Kategori foto diperbarui.');
+                                    } catch (err: any) {
+                                      toast.error(err?.message || 'Gagal memperbarui kategori.');
+                                    } finally {
+                                      setIsSavingTestimonials(false);
+                                    }
+                                  }}
+                                  className="w-full px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-700 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                >
+                                  <option value="reviews">Maps &amp; App</option>
+                                  <option value="takedown">Takedown</option>
+                                  <option value="corporate">Korporasi</option>
+                                </select>
+
+                                <div className="flex items-center justify-between gap-1">
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={globalIndex <= 0 || isSavingTestimonials}
+                                      onClick={async () => {
+                                        if (globalIndex <= 0) return;
+                                        const nextList = [...testimonialsList];
+                                        [nextList[globalIndex - 1], nextList[globalIndex]] = [
+                                          nextList[globalIndex],
+                                          nextList[globalIndex - 1],
+                                        ];
+                                        setTestimonialsList(nextList);
+                                        setIsSavingTestimonials(true);
+                                        try {
+                                          await dbSaveTestimonials(nextList);
+                                        } finally {
+                                          setIsSavingTestimonials(false);
+                                        }
+                                      }}
+                                      title="Geser ke kiri / atas"
+                                      className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                                    >
+                                      <ChevronLeft className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        globalIndex === -1 ||
+                                        globalIndex >= testimonialsList.length - 1 ||
+                                        isSavingTestimonials
+                                      }
+                                      onClick={async () => {
+                                        if (
+                                          globalIndex === -1 ||
+                                          globalIndex >= testimonialsList.length - 1
+                                        )
+                                          return;
+                                        const nextList = [...testimonialsList];
+                                        [nextList[globalIndex], nextList[globalIndex + 1]] = [
+                                          nextList[globalIndex + 1],
+                                          nextList[globalIndex],
+                                        ];
+                                        setTestimonialsList(nextList);
+                                        setIsSavingTestimonials(true);
+                                        try {
+                                          await dbSaveTestimonials(nextList);
+                                        } finally {
+                                          setIsSavingTestimonials(false);
+                                        }
+                                      }}
+                                      title="Geser ke kanan / bawah"
+                                      className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                                    >
+                                      <ChevronRight className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    disabled={isSavingTestimonials}
+                                    onClick={async () => {
+                                      const nextList = testimonialsList.filter(
+                                        (x) => x.id !== item.id
+                                      );
+                                      setTestimonialsList(nextList);
+                                      setIsSavingTestimonials(true);
+                                      try {
+                                        await dbSaveTestimonials(nextList);
+                                        toast.success('Foto testimoni dihapus.');
+                                      } catch (err: any) {
+                                        toast.error(err?.message || 'Gagal menghapus foto.');
+                                      } finally {
+                                        setIsSavingTestimonials(false);
+                                      }
+                                    }}
+                                    title="Hapus foto ini"
+                                    className="p-1.5 rounded-lg border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 disabled:opacity-40 cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Full Preview Modal inside CMS */}
+                  {testiPreviewItem && (
+                    <div
+                      onClick={() => setTestiPreviewItem(null)}
+                      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+                    >
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="relative max-w-2xl max-h-[88vh]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setTestiPreviewItem(null)}
+                          className="absolute -top-3 -right-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-900 shadow-lg hover:bg-slate-100 cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                        <img
+                          src={testiPreviewItem.image}
+                          alt={testiPreviewItem.alt}
+                          referrerPolicy="no-referrer"
+                          className="max-h-[85vh] w-auto rounded-xl object-contain shadow-2xl"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

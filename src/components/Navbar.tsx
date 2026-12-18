@@ -8,7 +8,7 @@ import { motion, AnimatePresence, LayoutGroup } from 'motion/react';
 import GMLogo from './GMLogo';
 import { Language } from '../types';
 import { TRANSLATIONS } from '../lib/translations';
-import { RefreshCw, LogOut, Sun, Moon, Menu, X, Wallet, Package, User, TrendingUp, ShoppingBag, Star, MapPin, QrCode, Download, ExternalLink, Instagram } from 'lucide-react';
+import { RefreshCw, LogOut, Sun, Moon, Menu, X, Wallet, Package, User, TrendingUp, ShoppingBag, Star, MapPin, QrCode, Download, ExternalLink, Instagram, Image as ImageIcon } from 'lucide-react';
 
 import { setViewAsShpSlot, type AuthUser } from '../lib/auth';
 
@@ -229,6 +229,13 @@ export default function Navbar({
           icon: TrendingUp,
           isActive: activeAdminSection.tab === 'settings' && activeAdminSection.settingsTab === 'hero_stats',
           onClick: () => navigateSidebar('admin-navigate-hero-stats', '/superadmin/settings')
+        },
+        {
+          id: 'menu-item-cms-testimonials',
+          label: 'CMS Testimoni',
+          icon: ImageIcon,
+          isActive: activeAdminSection.tab === 'settings' && activeAdminSection.settingsTab === 'testimonials',
+          onClick: () => navigateSidebar('admin-navigate-testimonials', '/superadmin/settings')
         }
       ]
     },

@@ -24,7 +24,8 @@ dotenv.config();
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { INITIAL_PRODUCTS } from './src/data/initialProducts';
-import { Order, Product, PaymentStatus, MapsReview, ShopeeOrder } from './src/types';
+import { INITIAL_TESTIMONIALS } from './src/data/initialTestimonials';
+import { Order, Product, PaymentStatus, MapsReview, ShopeeOrder, TestimonialItem } from './src/types';
 import { createClient } from '@supabase/supabase-js';
 import { loginHandler, meHandler, requireAuth, requireRole, saveAuthOverride, getSlotIndicatorName, AuthenticatedRequest } from './server/auth';
 import { AssignmentField, changedAssignments, hasPrivateWorkerSheets, loadAssignmentSnapshot, readPrivateWorkerSheets, saveAssignmentSnapshot, snapshotAssignments, WorkerSheetConflict, writePrivateAssignment } from './server/privateWorkerSheets';
@@ -793,7 +794,37 @@ async function saveWorkerSheetConfig(patch: Partial<WorkerSheetConfig>): Promise
 }
 
 const CATALOG_CACHE_TTL_MS = 60000;
+const CATALOG_BACKUP_FILE = 'catalog-products.backup.json';
 let cachedCatalogProducts: { timestamp: number; data: Product[] } | null = null;
+
+async function fetchCloudCatalogStrict(): Promise<{ status: 'ok'; products: Product[] } | { status: 'missing' } | { status: 'error'; message: string }> {
+  try {
+    const { data: pubData } = serverCatalogSupabase.storage
+      .from(CATALOG_BUCKET_NAME)
+      .getPublicUrl(CATALOG_MANIFEST_FILE);
+    if (!pubData?.publicUrl) {
+      return { status: 'error', message: 'Public URL manifest katalog tidak tersedia.' };
+    }
+    const resp = await fetch(`${pubData.publicUrl}?t=${Date.now()}`, { cache: 'no-store' });
+    if (resp.status === 404 || resp.status === 400) {
+      const bodyText = await resp.text().catch(() => '');
+      if (resp.status === 404 || /not[_\s-]?found/i.test(bodyText)) {
+        return { status: 'missing' };
+      }
+      return { status: 'error', message: `Gagal membaca manifest katalog (HTTP ${resp.status}).` };
+    }
+    if (!resp.ok) {
+      return { status: 'error', message: `Gagal membaca manifest katalog (HTTP ${resp.status}).` };
+    }
+    const cloudProducts = await resp.json();
+    if (!Array.isArray(cloudProducts)) {
+      return { status: 'error', message: 'Format manifest katalog di cloud tidak valid.' };
+    }
+    return { status: 'ok', products: cloudProducts };
+  } catch (err: any) {
+    return { status: 'error', message: err?.message || 'Koneksi ke storage katalog gagal.' };
+  }
+}
 
 async function loadCatalogProducts(forceRefresh = false): Promise<Product[]> {
   const now = Date.now();
@@ -801,24 +832,14 @@ async function loadCatalogProducts(forceRefresh = false): Promise<Product[]> {
     return cachedCatalogProducts.data;
   }
 
-  try {
-    const { data: pubData } = serverCatalogSupabase.storage
-      .from(CATALOG_BUCKET_NAME)
-      .getPublicUrl(CATALOG_MANIFEST_FILE);
-    if (pubData?.publicUrl) {
-      const resp = await fetch(`${pubData.publicUrl}?t=${Date.now()}`);
-      if (resp.ok) {
-        const cloudProducts = await resp.json();
-        if (Array.isArray(cloudProducts) && cloudProducts.length > 0) {
-          const db = readDatabase();
-          db.products = cloudProducts;
-          writeDatabase(db);
-          cachedCatalogProducts = { timestamp: Date.now(), data: cloudProducts };
-          return cloudProducts;
-        }
-      }
-    }
-  } catch {}
+  const cloud = await fetchCloudCatalogStrict();
+  if (cloud.status === 'ok' && cloud.products.length > 0) {
+    const db = readDatabase();
+    db.products = cloud.products;
+    writeDatabase(db);
+    cachedCatalogProducts = { timestamp: Date.now(), data: cloud.products };
+    return cloud.products;
+  }
 
   const db = readDatabase();
   const localProducts = Array.isArray(db.products) && db.products.length > 0 ? db.products : INITIAL_PRODUCTS;
@@ -826,22 +847,52 @@ async function loadCatalogProducts(forceRefresh = false): Promise<Product[]> {
   return localProducts;
 }
 
-async function syncServerProductsToCatalogSupabase(products: Product[]) {
-  cachedCatalogProducts = { timestamp: Date.now(), data: products };
+async function backupCurrentCatalogManifest(previousProducts: Product[]) {
+  if (!Array.isArray(previousProducts) || previousProducts.length === 0) return;
   try {
     await serverCatalogSupabase.storage
       .from(CATALOG_BUCKET_NAME)
-      .upload(CATALOG_MANIFEST_FILE, Buffer.from(JSON.stringify(products, null, 2)), {
+      .upload(CATALOG_BACKUP_FILE, Buffer.from(JSON.stringify(previousProducts, null, 2)), {
         contentType: 'application/json',
         cacheControl: '0',
         upsert: true
       });
   } catch (err) {
-    console.warn('Server failed to sync catalog-products.json to Supabase Storage:', err);
+    console.warn('Server failed to write catalog-products.backup.json:', err);
+  }
+}
+
+async function syncServerProductsToCatalogSupabase(products: Product[], previousProducts?: Product[]) {
+  if (previousProducts && previousProducts.length > 0) {
+    await backupCurrentCatalogManifest(previousProducts);
+  }
+  cachedCatalogProducts = { timestamp: Date.now(), data: products };
+  const { error } = await serverCatalogSupabase.storage
+    .from(CATALOG_BUCKET_NAME)
+    .upload(CATALOG_MANIFEST_FILE, Buffer.from(JSON.stringify(products, null, 2)), {
+      contentType: 'application/json',
+      cacheControl: '0',
+      upsert: true
+    });
+  if (error) {
+    console.warn('Server failed to sync catalog-products.json to Supabase Storage:', error);
+    throw new Error(`Gagal menyimpan katalog ke cloud storage: ${error.message}`);
   }
   try {
     await serverCatalogSupabase.from('products').upsert(products, { onConflict: 'id' });
   } catch {}
+}
+
+async function loadAuthoritativeCatalogForMutation(): Promise<Product[]> {
+  const cloud = await fetchCloudCatalogStrict();
+  if (cloud.status === 'ok') {
+    return cloud.products;
+  }
+  if (cloud.status === 'error') {
+    throw new Error(`Tidak bisa memodifikasi katalog karena gagal sinkron dengan cloud: ${cloud.message}`);
+  }
+  const db = readDatabase();
+  return Array.isArray(db.products) && db.products.length > 0 ? db.products : [...INITIAL_PRODUCTS];
 }
 
 app.get('/api/products', async (req, res) => {
@@ -850,74 +901,93 @@ app.get('/api/products', async (req, res) => {
 });
 
 app.post('/api/products', requireAuth, async (req, res) => {
-  const slugId = req.body.id || (req.body.name
-    ? String(req.body.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32) + '-' + Date.now().toString().slice(-4)
-    : 'prod-' + Date.now());
+  try {
+    const slugId = req.body.id || (req.body.name
+      ? String(req.body.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32) + '-' + Date.now().toString().slice(-4)
+      : 'prod-' + Date.now());
 
-  const newProduct: Product = {
-    id: slugId,
-    name: req.body.name || 'Produk Baru',
-    name_en: req.body.name_en || 'New Product',
-    description: req.body.description || '',
-    description_en: req.body.description_en || '',
-    price: Number(req.body.price) || 0,
-    image_url: req.body.image_url || INITIAL_PRODUCTS[0].image_url,
-    whatsapp_number: req.body.whatsapp_number || '+6285921095666',
-    target_type: req.body.target_type || 'link',
-    created_at: new Date().toISOString()
-  };
+    const newProduct: Product = {
+      id: slugId,
+      name: req.body.name || 'Produk Baru',
+      name_en: req.body.name_en || 'New Product',
+      description: req.body.description || '',
+      description_en: req.body.description_en || '',
+      price: Number(req.body.price) || 0,
+      image_url: req.body.image_url || INITIAL_PRODUCTS[0].image_url,
+      whatsapp_number: req.body.whatsapp_number || '+6285921095666',
+      target_type: req.body.target_type || 'link',
+      created_at: new Date().toISOString()
+    };
 
-  const db = readDatabase();
-  if (!db.products) db.products = [];
-  const existingIdx = db.products.findIndex((p: Product) => p.id === newProduct.id);
-  if (existingIdx !== -1) {
-    db.products[existingIdx] = newProduct;
-  } else {
-    db.products.push(newProduct);
+    const previousProducts = await loadAuthoritativeCatalogForMutation();
+    const nextProducts = [...previousProducts];
+    const existingIdx = nextProducts.findIndex((p: Product) => p.id === newProduct.id);
+    if (existingIdx !== -1) {
+      nextProducts[existingIdx] = newProduct;
+    } else {
+      nextProducts.push(newProduct);
+    }
+
+    await syncServerProductsToCatalogSupabase(nextProducts, previousProducts);
+    const db = readDatabase();
+    db.products = nextProducts;
+    writeDatabase(db);
+    res.status(201).json(newProduct);
+  } catch (err: any) {
+    res.status(503).json({ error: err?.message || 'Gagal menambah produk ke katalog cloud.' });
   }
-  writeDatabase(db);
-  await syncServerProductsToCatalogSupabase(db.products);
-  res.status(201).json(newProduct);
 });
 
 app.put('/api/products/:id', requireAuth, async (req, res) => {
-  const { id } = req.params;
-  const db = readDatabase();
-  if (!db.products) db.products = [...INITIAL_PRODUCTS];
-  const index = db.products.findIndex((p: Product) => p.id === id);
+  try {
+    const { id } = req.params;
+    const previousProducts = await loadAuthoritativeCatalogForMutation();
+    const nextProducts = [...previousProducts];
+    const index = nextProducts.findIndex((p: Product) => p.id === id);
 
-  if (index !== -1) {
-    db.products[index] = {
-      ...db.products[index],
-      name: req.body.name || db.products[index].name,
-      name_en: req.body.name_en || db.products[index].name_en,
-      description: req.body.description !== undefined ? req.body.description : db.products[index].description,
-      description_en: req.body.description_en !== undefined ? req.body.description_en : db.products[index].description_en,
-      price: req.body.price !== undefined ? Number(req.body.price) : db.products[index].price,
-      image_url: req.body.image_url || db.products[index].image_url,
-      whatsapp_number: req.body.whatsapp_number || db.products[index].whatsapp_number,
-      target_type: req.body.target_type !== undefined ? req.body.target_type : db.products[index].target_type
+    if (index === -1) {
+      return res.status(404).json({ error: 'Product not found' });
+    }
+
+    nextProducts[index] = {
+      ...nextProducts[index],
+      name: req.body.name || nextProducts[index].name,
+      name_en: req.body.name_en || nextProducts[index].name_en,
+      description: req.body.description !== undefined ? req.body.description : nextProducts[index].description,
+      description_en: req.body.description_en !== undefined ? req.body.description_en : nextProducts[index].description_en,
+      price: req.body.price !== undefined ? Number(req.body.price) : nextProducts[index].price,
+      image_url: req.body.image_url || nextProducts[index].image_url,
+      whatsapp_number: req.body.whatsapp_number || nextProducts[index].whatsapp_number,
+      target_type: req.body.target_type !== undefined ? req.body.target_type : nextProducts[index].target_type
     };
+
+    await syncServerProductsToCatalogSupabase(nextProducts, previousProducts);
+    const db = readDatabase();
+    db.products = nextProducts;
     writeDatabase(db);
-    await syncServerProductsToCatalogSupabase(db.products);
-    res.json(db.products[index]);
-  } else {
-    res.status(404).json({ error: 'Product not found' });
+    res.json(nextProducts[index]);
+  } catch (err: any) {
+    res.status(503).json({ error: err?.message || 'Gagal memperbarui produk di katalog cloud.' });
   }
 });
 
 app.delete('/api/products/:id', requireAuth, async (req, res) => {
-  const { id } = req.params;
-  const db = readDatabase();
-  const initialLength = db.products.length;
-  db.products = db.products.filter((p: Product) => p.id !== id);
+  try {
+    const { id } = req.params;
+    const previousProducts = await loadAuthoritativeCatalogForMutation();
+    const nextProducts = previousProducts.filter((p: Product) => p.id !== id);
 
-  if (db.products.length < initialLength) {
+    if (nextProducts.length === previousProducts.length) {
+      return res.status(404).json({ error: 'Product not found' });
+    }
+
+    await syncServerProductsToCatalogSupabase(nextProducts, previousProducts);
+    const db = readDatabase();
+    db.products = nextProducts;
     writeDatabase(db);
-    await syncServerProductsToCatalogSupabase(db.products);
     res.json({ success: true, message: 'Product deleted' });
-  } else {
-    res.status(404).json({ error: 'Product not found' });
+  } catch (err: any) {
+    res.status(503).json({ error: err?.message || 'Gagal menghapus produk dari katalog cloud.' });
   }
 });
 
@@ -983,6 +1053,141 @@ app.put('/api/hero-stats', requireAuth, async (req, res) => {
   }
 
   res.json(updated);
+});
+
+// 1.6 TESTIMONIALS CMS API (Synced with Catalog Supabase bucket 'katalog-image/testimonials.json' + local db.json)
+const TESTIMONIALS_MANIFEST_FILE = 'testimonials.json';
+const TESTIMONIALS_CACHE_TTL_MS = 30000;
+let cachedTestimonials: { timestamp: number; data: TestimonialItem[] } | null = null;
+
+function sanitizeTestimonialsList(raw: any): TestimonialItem[] {
+  if (!Array.isArray(raw)) return [];
+  const validCategories = new Set(['takedown', 'reviews', 'corporate']);
+  return raw
+    .filter((item) => item && typeof item === 'object' && typeof item.image === 'string' && item.image.trim().length > 0)
+    .map((item, idx) => ({
+      id: String(item.id || `testi-${Date.now()}-${idx}`).trim(),
+      image: String(item.image).trim(),
+      category: validCategories.has(String(item.category))
+        ? (String(item.category) as 'takedown' | 'reviews' | 'corporate')
+        : 'reviews',
+      alt: String(item.alt || 'Testimoni klien GM Agency').trim(),
+      created_at: item.created_at ? String(item.created_at) : undefined,
+    }));
+}
+
+async function loadTestimonials(forceRefresh = false): Promise<TestimonialItem[]> {
+  const now = Date.now();
+  if (!forceRefresh && cachedTestimonials && now - cachedTestimonials.timestamp < TESTIMONIALS_CACHE_TTL_MS) {
+    return cachedTestimonials.data;
+  }
+
+  try {
+    const { data: pubData } = serverCatalogSupabase.storage
+      .from(CATALOG_BUCKET_NAME)
+      .getPublicUrl(TESTIMONIALS_MANIFEST_FILE);
+    if (pubData?.publicUrl) {
+      const resp = await fetch(`${pubData.publicUrl}?t=${Date.now()}`);
+      if (resp.ok) {
+        const cloudItems = sanitizeTestimonialsList(await resp.json());
+        const db = readDatabase();
+        db.testimonials = cloudItems;
+        writeDatabase(db);
+        cachedTestimonials = { timestamp: Date.now(), data: cloudItems };
+        return cloudItems;
+      }
+    }
+  } catch {}
+
+  const db = readDatabase();
+  const localItems = Array.isArray(db.testimonials)
+    ? sanitizeTestimonialsList(db.testimonials)
+    : [...INITIAL_TESTIMONIALS];
+  cachedTestimonials = { timestamp: Date.now(), data: localItems };
+  return localItems;
+}
+
+async function syncServerTestimonials(items: TestimonialItem[]) {
+  cachedTestimonials = { timestamp: Date.now(), data: items };
+  const db = readDatabase();
+  db.testimonials = items;
+  writeDatabase(db);
+  try {
+    await serverCatalogSupabase.storage
+      .from(CATALOG_BUCKET_NAME)
+      .upload(TESTIMONIALS_MANIFEST_FILE, Buffer.from(JSON.stringify(items, null, 2)), {
+        contentType: 'application/json',
+        cacheControl: '0',
+        upsert: true,
+      });
+  } catch (err) {
+    console.warn('Server failed to sync testimonials.json to Supabase Storage:', err);
+  }
+}
+
+app.get('/api/testimonials', async (req, res) => {
+  const items = await loadTestimonials(req.query.refresh === 'true');
+  res.json(items);
+});
+
+app.put('/api/testimonials', requireRole('admin'), async (req, res) => {
+  if (!Array.isArray(req.body?.items)) {
+    return res.status(400).json({ error: 'Payload items testimoni tidak valid.' });
+  }
+  const sanitized = sanitizeTestimonialsList(req.body.items);
+  await syncServerTestimonials(sanitized);
+  res.json(sanitized);
+});
+
+app.post('/api/testimonials/upload', requireRole('admin'), async (req, res) => {
+  try {
+    const { fileName, contentType, base64Data } = req.body || {};
+    const rawData = String(base64Data || '').trim();
+    if (!rawData) {
+      return res.status(400).json({ error: 'Data gambar wajib disertakan.' });
+    }
+
+    const base64Clean = rawData.includes(',') ? rawData.split(',')[1] : rawData;
+    const buffer = Buffer.from(base64Clean, 'base64');
+    if (!buffer.length || buffer.length > 8 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Ukuran gambar maksimal 8MB.' });
+    }
+
+    const safeExt = (String(fileName || 'proof.png').split('.').pop() || 'png')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '') || 'png';
+    const allowedExts = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
+    const ext = allowedExts.has(safeExt) ? safeExt : 'png';
+    const mime = String(contentType || `image/${ext === 'jpg' ? 'jpeg' : ext}`);
+    const objectName = `testimonials/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+
+    try {
+      const { data, error } = await serverCatalogSupabase.storage
+        .from(CATALOG_BUCKET_NAME)
+        .upload(objectName, buffer, {
+          contentType: mime,
+          cacheControl: '3600',
+          upsert: true,
+        });
+      if (!error && data) {
+        const { data: pub } = serverCatalogSupabase.storage
+          .from(CATALOG_BUCKET_NAME)
+          .getPublicUrl(objectName);
+        if (pub?.publicUrl) {
+          return res.json({ url: pub.publicUrl });
+        }
+      }
+    } catch {}
+
+    const uploadDir = path.join(process.cwd(), 'public/assets/testimonials/uploads');
+    fs.mkdirSync(uploadDir, { recursive: true });
+    const diskFile = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+    fs.writeFileSync(path.join(uploadDir, diskFile), buffer);
+    return res.json({ url: `/assets/testimonials/uploads/${diskFile}` });
+  } catch (err: any) {
+    console.error('Failed to upload testimonial image:', err);
+    return res.status(500).json({ error: err?.message || 'Gagal mengunggah gambar testimoni.' });
+  }
 });
 
 // 2. ORDERS API (Synced with Supabase private storage gm-agency-sync, orders table if present, & local db.json)
