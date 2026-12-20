@@ -115,7 +115,7 @@ export default function CheckoutModal({ product, currentLang, onClose, onSuccess
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm overflow-y-auto">
       <div 
-        className="relative w-full max-w-4xl overflow-hidden rounded-2xl bg-white shadow-2xl transition-all border border-slate-100 flex flex-col my-8"
+        className="relative w-full max-w-4xl overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl transition-all border border-slate-100 flex flex-col my-8"
         id="checkout-modal-container"
       >
         
@@ -147,7 +147,7 @@ export default function CheckoutModal({ product, currentLang, onClose, onSuccess
                 <img 
                   src={product.image_url} 
                   alt={product.name} 
-                  className="h-14 w-14 rounded-lg object-cover"
+                  className="h-12 w-20 shrink-0 rounded-lg object-cover border border-slate-200/70 bg-white"
                 />
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 font-sans leading-tight">
@@ -181,7 +181,7 @@ export default function CheckoutModal({ product, currentLang, onClose, onSuccess
                       value={buyerName}
                       onChange={(e) => setBuyerName(e.target.value)}
                       placeholder={t.fullNamePl}
-                      className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+                      className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:ring-1 focus:ring-blue-600 focus:bg-white outline-none transition-all"
                     />
                   </div>
                 </div>
@@ -199,7 +199,7 @@ export default function CheckoutModal({ product, currentLang, onClose, onSuccess
                       value={phoneNumber}
                       onChange={(e) => setPhoneNumber(e.target.value)}
                       placeholder={t.phoneWaPl}
-                      className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+                      className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:ring-1 focus:ring-blue-600 focus:bg-white outline-none transition-all"
                     />
                   </div>
                 </div>
@@ -264,7 +264,7 @@ export default function CheckoutModal({ product, currentLang, onClose, onSuccess
                         value={targetLink}
                         onChange={(e) => setTargetLink(e.target.value)}
                         placeholder={t.targetLinkPl}
-                        className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+                        className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:ring-1 focus:ring-blue-600 focus:bg-white outline-none transition-all"
                       />
                     </div>
                   </div>
@@ -289,7 +289,7 @@ export default function CheckoutModal({ product, currentLang, onClose, onSuccess
                         value={targetSpamPhone}
                         onChange={(e) => setTargetSpamPhone(e.target.value)}
                         placeholder={t.targetSpamPhonePl}
-                        className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+                        className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:ring-1 focus:ring-blue-600 focus:bg-white outline-none transition-all"
                       />
                     </div>
                   </div>
@@ -305,7 +305,7 @@ export default function CheckoutModal({ product, currentLang, onClose, onSuccess
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder={t.notesPl}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs h-16 outline-none resize-none focus:ring-1 focus:ring-blue-600 transition-all"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 h-16 outline-none resize-none focus:ring-1 focus:ring-blue-600 focus:bg-white transition-all"
                   />
                 </div>
               </div>
