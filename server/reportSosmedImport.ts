@@ -1024,8 +1024,8 @@ export function detectColumns(headers: string[]): ColumnMapping {
   const idIdx = findCol(['id', 'row id', 'supabase id'], ['row_id']);
   const dateIdx = findCol(['tanggal wib', 'tanggal', 'tgl', 'date', 'created at', 'created_at', 'waktu'], ['tanggal', 'date', 'tgl']);
   const noOrderIdx = findCol(
-    ['no order', 'no. order', 'nomor order', 'order no', 'no_order', 'work order', 'work_order', 'wo', 'id order', 'no'],
-    ['no order', 'nomor order', 'work order', 'order no'],
+    ['no order', 'no. order', 'nomor order', 'order no', 'no_order', 'work order', 'work_order', 'wo', 'id order', 'order id', 'kode order', 'nomor', 'no'],
+    ['no order', 'nomor order', 'work order', 'order no', 'kode order'],
     ['order_type']
   );
   const storeIdx = findCol(['nama toko', 'toko', 'store name', 'store_name', 'store', 'nama st', 'st'], ['toko', 'store']);
@@ -2174,6 +2174,7 @@ export interface WorkerSyncParams {
   prebuiltTabs?: ParsedSheetTabResult[];
   strictSheetRows?: boolean;
   reflectSheetWorkers?: boolean;
+  syncWorkersWithoutOrderNo?: boolean;
   changedAssignmentRows?: ReadonlyMap<string, { worker: boolean; number: boolean }>;
 }
 
@@ -2591,7 +2592,7 @@ export async function syncWorkersFromBotSheets(
       const parsedDate = parseFlexibleWibDate(rawDateVal);
       const wibDate = parsedDate.wibDate;
 
-      if ((params.strictSheetRows && (!wibDate || (!cleanWorkerValue(sheetOrderNo) && !(params.reflectSheetWorkers && workerId)))) ||
+      if ((params.strictSheetRows && (!wibDate || (!cleanWorkerValue(sheetOrderNo) && !((params.reflectSheetWorkers || params.syncWorkersWithoutOrderNo) && workerId)))) ||
           (minWibDate && wibDate && wibDate < minWibDate)) {
         filteredOutOldRows++;
         continue;
@@ -2650,12 +2651,19 @@ export async function syncWorkersFromBotSheets(
           if (knownNo && sheetOrderNo && !sameNo && !changedFields?.number) continue;
           const linkCmp = compareLinks(linkInfo, ex.linkInfo);
           const bothHaveTargets = Boolean(linkInfo.canonicalUrl && ex.linkInfo.canonicalUrl);
-          if (bothHaveTargets && linkCmp !== 'EXACT') continue;
+          const isPlaceholderSheetTarget = !linkInfo.canonicalUrl || linkInfo.hostGroup === 'text';
+          const isPlaceholderOrderTarget = !ex.linkInfo.canonicalUrl || ex.linkInfo.hostGroup === 'text';
+          if (bothHaveTargets && linkCmp !== 'EXACT' && !(isPlaceholderSheetTarget && isPlaceholderOrderTarget)) continue;
           const buyerCmp = isBuyerCompatible(buyerName, ex.order.buyer_name);
+          const needsWorkerOnly = Boolean(
+            params.syncWorkersWithoutOrderNo && !sheetOrderNo && workerId && !cleanWorkerValue(ex.order.worker_id)
+          );
           const qualifies =
             (sameNo && (!bothHaveTargets || linkCmp === 'EXACT')) ||
             (!knownNo && bothHaveTargets && linkCmp === 'EXACT' && (buyerCmp !== 'NONE' || !ex.order.id.startsWith('shp-bot-'))) ||
-            (!knownNo && !linkInfo.canonicalUrl && !ex.linkInfo.canonicalUrl && buyerCmp !== 'NONE' && !ex.order.id.startsWith('shp-bot-'));
+            (needsWorkerOnly && bothHaveTargets && linkCmp === 'EXACT' && buyerCmp !== 'NONE' && !ex.order.id.startsWith('shp-bot-')) ||
+            (!knownNo && !linkInfo.canonicalUrl && !ex.linkInfo.canonicalUrl && buyerCmp !== 'NONE' && !ex.order.id.startsWith('shp-bot-')) ||
+            (!knownNo && absDiff === 0 && isPlaceholderSheetTarget && isPlaceholderOrderTarget && buyerCmp === 'EXACT' && !ex.order.id.startsWith('shp-bot-'));
           if (qualifies) {
             fallbackMatches.push({
               ex,

@@ -53,15 +53,37 @@ function colLetter(index: number): string {
   return result || 'A';
 }
 
+let warnedMissingWaSheet = false;
+
+export function getPrivateWorkerSheetConfig() {
+  return {
+    sosmedConfigured: Boolean(process.env.WORKER_BOT_SOSMED_SHEET_ID),
+    waConfigured: Boolean(process.env.WORKER_BOT_WA_SHEET_ID),
+    serviceAccountConfigured: Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_KEY),
+  };
+}
+
 export async function readPrivateWorkerSheets(orderType?: ExistingOrderRecord['order_type']): Promise<ParsedSheetTabResult[]> {
   const token = await getToken();
+  const cfg = getPrivateWorkerSheetConfig();
+  if (cfg.sosmedConfigured && !cfg.waConfigured && !warnedMissingWaSheet) {
+    warnedMissingWaSheet = true;
+    console.warn('WORKER_BOT_WA_SHEET_ID belum dikonfigurasi — auto-sync JASA SPAM WHATSAPP tidak aktif.');
+  }
   const selected = sources().filter(({ tabName }) => !orderType || tabName === sourceTab(orderType));
   return Promise.all(selected.map(async ({ id, tabName }) => {
     if (!/^[\w-]+$/.test(id)) throw new Error('ID spreadsheet worker tidak valid.');
-    const range = encodeURIComponent("'KELOLADATA'!A1:Z");
-    const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}`, {
-      headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(12000),
-    });
+    const fetchRange = (sheetTabName: string) => {
+      const range = encodeURIComponent(`'${sheetTabName}'!A1:Z`);
+      return fetch(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}`, {
+        headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(12000),
+      });
+    };
+    let response = await fetchRange('KELOLADATA');
+    if (response.status === 400 && tabName !== 'KELOLADATA') {
+      const fallbackResponse = await fetchRange(tabName);
+      if (fallbackResponse.ok) response = fallbackResponse;
+    }
     if (!response.ok) throw new Error(`Spreadsheet ${tabName} tidak bisa dibaca (HTTP ${response.status}).`);
     const data = await response.json();
     const [head, ...rows] = (data.values || []) as unknown[][];

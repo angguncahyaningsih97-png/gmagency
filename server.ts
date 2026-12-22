@@ -28,7 +28,7 @@ import { INITIAL_TESTIMONIALS } from './src/data/initialTestimonials';
 import { Order, Product, PaymentStatus, MapsReview, ShopeeOrder, TestimonialItem } from './src/types';
 import { createClient } from '@supabase/supabase-js';
 import { loginHandler, meHandler, requireAuth, requireRole, saveAuthOverride, getSlotIndicatorName, AuthenticatedRequest } from './server/auth';
-import { AssignmentField, changedAssignments, hasPrivateWorkerSheets, loadAssignmentSnapshot, readPrivateWorkerSheets, saveAssignmentSnapshot, snapshotAssignments, WorkerSheetConflict, writePrivateAssignment } from './server/privateWorkerSheets';
+import { AssignmentField, changedAssignments, getPrivateWorkerSheetConfig, hasPrivateWorkerSheets, loadAssignmentSnapshot, readPrivateWorkerSheets, saveAssignmentSnapshot, snapshotAssignments, WorkerSheetConflict, writePrivateAssignment } from './server/privateWorkerSheets';
 import {
   createSupabaseImportAdapter,
   generateImportPreview,
@@ -2612,6 +2612,7 @@ async function runAutoWorkerSync(force: boolean, clientSheetUrl: string) {
     tabName: 'BOT_BOTH',
     prebuiltTabs: privateTabs,
     strictSheetRows: usePrivateSheets,
+    syncWorkersWithoutOrderNo: usePrivateSheets,
     minWibDate: usePrivateSheets ? (process.env.WORKER_BOT_SYNC_FROM_WIB || DEFAULT_AUTO_CREATE_FROM_WIB) : cfg.minWibDate || '',
     autoCreateMissing: cfg.autoCreateMissing !== false,
     autoCreateMinWibDate: cfg.autoCreateMinWibDate || DEFAULT_AUTO_CREATE_FROM_WIB,
@@ -2639,6 +2640,14 @@ async function runAutoWorkerSync(force: boolean, clientSheetUrl: string) {
     mirrorWorkerSyncResultToLocalDb(result);
     await saveWorkerSheetConfig({ lastSyncedAt: new Date(lastWorkerChangesAt).toISOString() });
   }
+  const privateCfg = getPrivateWorkerSheetConfig();
+  const waTab = privateTabs?.find((tab) => tab.tabName === 'JASA SPAM WHATSAPP');
+  const waRowsCount = waTab?.rows.length ?? 0;
+  const waMatchedCount = result.matchedItems.filter((item) => item.sheetTab === 'JASA SPAM WHATSAPP').length;
+  const waUnmatchedCount = result.unmatchedItems.filter((item) => item.sheetTab === 'JASA SPAM WHATSAPP').length;
+  if (usePrivateSheets && privateCfg.waConfigured && (waRowsCount === 0 || waUnmatchedCount > 0)) {
+    console.warn(`SPAM_WA sheet sync check: rows=${waRowsCount}, matched=${waMatchedCount}, unmatched=${waUnmatchedCount}`);
+  }
   if (!result.success) {
     console.warn('Auto worker sync had failed rows:', result.failedCount);
   }
@@ -2653,6 +2662,12 @@ async function runAutoWorkerSync(force: boolean, clientSheetUrl: string) {
     createdOrdersCount: result.createdOrdersCount,
     waitingTakeCount: result.waitingTakeCount,
     matchedCount: result.matchedCount,
+    tabsRead: result.tabsRead,
+    sosmedSheetConfigured: privateCfg.sosmedConfigured,
+    waSheetConfigured: privateCfg.waConfigured,
+    waRowsCount,
+    waMatchedCount,
+    waUnmatchedCount,
   };
 }
 
