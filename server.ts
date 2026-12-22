@@ -46,6 +46,7 @@ import {
   buildBotSheetDeterministicId,
   buildFormattedShopeeText,
   SpreadsheetTabPreference,
+  type ExistingOrderRecord,
 } from './server/reportSosmedImport';
 import {
   buildReportMapFromWebCheckout,
@@ -2675,52 +2676,110 @@ app.patch('/api/shopee_orders/:id/sheet-assignment', requireRole('admin', 'admin
   try {
     const result = await withWorkerSheetLock(async () => {
       const adapter = createSupabaseImportAdapter();
-      if (!adapter.hasSecretKey() || !adapter.fetchExistingOrder || !adapter.updateShopeeOrderWorker || !hasPrivateWorkerSheets()) {
-        return { http: 503, error: 'Akses penyimpanan spreadsheet belum dikonfigurasi.' };
+      const assignment = field as AssignmentField;
+      const nextValue = value.trim();
+
+      let order: ExistingOrderRecord | null = null;
+      if (adapter.hasSecretKey() && adapter.fetchExistingOrder) {
+        order = await adapter.fetchExistingOrder(id);
+      } else if (supabase && !serverSupabaseFailed) {
+        for (const tbl of ['shopee_orders', 'shopee-orders']) {
+          try {
+            const { data, error } = await supabase.from(tbl).select('*').eq('id', id).maybeSingle();
+            if (!error && data) {
+              order = data as ExistingOrderRecord;
+              break;
+            }
+          } catch {}
+        }
       }
-      const order = await adapter.fetchExistingOrder(id);
+      if (!order) {
+        const local = readDatabase();
+        order = (local.shopee_orders || []).find((item: ShopeeOrder) => item.id === id) || null;
+      }
+
       if (!order || order.created_by === '__DELETED__') return { http: 404, error: 'Pesanan tidak ditemukan.' };
       if (req.user?.role === 'adminshp' && order.created_by &&
           getSlotIndicatorName(order.created_by) !== getSlotIndicatorName(req.user.inputer || req.user.slot || req.user.username)) {
         return { http: 403, error: 'Pesanan ini hanya bisa diedit oleh admin yang menginput.' };
       }
-      const assignment = field as AssignmentField;
-      const nextValue = value.trim();
-      if (cleanWorkerValue(order[assignment]) !== cleanWorkerValue(previous) &&
-          cleanWorkerValue(order[assignment]) !== nextValue) {
-        return { http: 409, error: 'Isian baru berubah. Muat ulang sebelum menyimpan.' };
-      }
-      const date = toWibDateString(order.created_at);
-      if (!date) return { http: 409, error: 'Tanggal pesanan tidak valid untuk pencocokan spreadsheet.' };
-      const nearbyOrders = await adapter.fetchExistingOrders(shiftWibDate(date, -1) || date, shiftWibDate(date, 1) || date);
-      if (!lastSheetAssignments) lastSheetAssignments = await loadAssignmentSnapshot();
-      await writePrivateAssignment(order, nearbyOrders, assignment, nextValue, lastSheetAssignments);
-      if (order[assignment] !== nextValue) {
-        const patch = { [assignment]: nextValue };
+
+      // 1. Always persist to database (Web -> DB) so admins are never blocked by unmatched spreadsheet rows.
+      const patch = { [assignment]: nextValue };
+      let dbUpdated = false;
+      if (order[assignment] === nextValue) {
+        dbUpdated = true;
+      } else if (adapter.hasSecretKey() && adapter.updateShopeeOrderWorker) {
         const { error } = await adapter.updateShopeeOrderWorker(id, patch, order);
         if (error) {
-          lastAutoWorkerSyncMs = 0;
-          console.warn('Sheet assignment written; database sync pending:', error);
-          return { http: 409, error: 'Spreadsheet sudah tersimpan. GM Agency belum mengonfirmasi. Muat ulang.' };
+          console.warn('Direct DB assignment update failed via secret adapter:', error);
+          return { http: 500, error: 'Gagal menyimpan perubahan ke database.' };
         }
-        const local = readDatabase();
-        const localOrder = local.shopee_orders?.find((item: ShopeeOrder) => item.id === id);
-        if (localOrder) {
-          Object.assign(localOrder, patch);
-          writeDatabase(local);
+        dbUpdated = true;
+      } else if (supabase && !serverSupabaseFailed) {
+        for (const tbl of ['shopee_orders', 'shopee-orders']) {
+          try {
+            const { data, error } = await supabase.from(tbl).update(patch).eq('id', id).select('id').maybeSingle();
+            if (!error && data) {
+              dbUpdated = true;
+              break;
+            }
+          } catch {}
         }
-        lastWorkerChangesAt = Math.max(Date.now(), lastWorkerChangesAt + 1);
-        clearServerSupabaseCache('shopee_orders');
-        clearServerSupabaseCache('shopee-orders');
       }
-      return { http: 200, value: nextValue };
+
+      const local = readDatabase();
+      const localOrder = local.shopee_orders?.find((item: ShopeeOrder) => item.id === id);
+      if (localOrder) {
+        Object.assign(localOrder, patch);
+        writeDatabase(local);
+        dbUpdated = true;
+      }
+      if (!dbUpdated) {
+        return { http: 500, error: 'Gagal menyimpan perubahan ke database.' };
+      }
+
+      lastWorkerChangesAt = Math.max(Date.now(), lastWorkerChangesAt + 1);
+      clearServerSupabaseCache('shopee_orders');
+      clearServerSupabaseCache('shopee-orders');
+
+      // 2. Best-effort two-way sync to Google Sheets (Web -> Sheet) whenever configured & row matches.
+      let syncedToSheet = false;
+      let sheetNote = '';
+      if (!hasPrivateWorkerSheets()) {
+        sheetNote = 'Tersimpan di web (integrasi spreadsheet belum aktif).';
+      } else {
+        const date = toWibDateString(order.created_at);
+        if (!date) {
+          sheetNote = 'Tersimpan di web (tanggal pesanan belum valid untuk sync sheet).';
+        } else {
+          try {
+            const nearbyOrders = adapter.hasSecretKey()
+              ? await adapter.fetchExistingOrders(shiftWibDate(date, -1) || date, shiftWibDate(date, 1) || date)
+              : [order];
+            if (!lastSheetAssignments && adapter.hasSecretKey()) {
+              lastSheetAssignments = await loadAssignmentSnapshot().catch(() => undefined);
+            }
+            await writePrivateAssignment(order, nearbyOrders, assignment, nextValue, lastSheetAssignments);
+            syncedToSheet = true;
+          } catch (sheetErr) {
+            if (sheetErr instanceof WorkerSheetConflict) {
+              sheetNote = `Tersimpan di web (${sheetErr.message})`;
+            } else {
+              console.warn('Two-way sheet push skipped:', sheetErr instanceof Error ? sheetErr.message : 'unknown');
+              sheetNote = 'Tersimpan di web (spreadsheet belum merespons).';
+            }
+          }
+        }
+      }
+
+      return { http: 200, value: nextValue, syncedToSheet, ...(sheetNote ? { sheetNote } : {}) };
     });
     const { http, ...body } = result;
     return res.status(http).json(body);
   } catch (error) {
-    if (error instanceof WorkerSheetConflict) return res.status(409).json({ error: error.message });
-    console.warn('Manual worker sheet edit failed:', error instanceof Error ? error.message : 'unknown');
-    return res.status(502).json({ error: 'Spreadsheet belum mengonfirmasi perubahan. Coba lagi.' });
+    console.warn('Manual worker assignment edit failed:', error instanceof Error ? error.message : 'unknown');
+    return res.status(500).json({ error: 'Gagal menyimpan perubahan Worker / No Order.' });
   }
 });
 

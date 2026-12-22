@@ -1827,9 +1827,15 @@ export async function dbCreateShopeeOrder(orderData: Partial<ShopeeOrder>): Prom
   return completeOrder;
 }
 
+export interface SheetAssignmentSaveResult {
+  value: string;
+  syncedToSheet: boolean;
+  sheetNote?: string;
+}
+
 export async function dbSaveSheetAssignment(
   id: string, field: 'work_order' | 'worker_id', value: string, previous: string,
-): Promise<string> {
+): Promise<SheetAssignmentSaveResult> {
   const response = await requestWithCurrentSession(`/api/shopee_orders/${encodeURIComponent(id)}/sheet-assignment`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -1838,11 +1844,22 @@ export async function dbSaveSheetAssignment(
   if (response.status === 401) throw new Error('Sesi login berakhir. Masuk lagi untuk menyimpan.');
   const result = await response.json().catch(() => null);
   if (!response.ok || typeof result?.value !== 'string') {
-    throw new Error(result?.error || 'Spreadsheet belum mengonfirmasi perubahan.');
+    throw new Error(result?.error || 'Gagal menyimpan perubahan Worker / No Order.');
   }
+  try {
+    const localList = getLocalShopeeOrders();
+    const target = localList.find((item) => item.id === id);
+    if (target) {
+      updateLocalStorageShopeeOrder({ ...target, [field]: result.value });
+    }
+  } catch {}
   clearSupabaseCache('shopee_orders');
   clearSupabaseCache('shopee-orders');
-  return result.value;
+  return {
+    value: result.value,
+    syncedToSheet: Boolean(result.syncedToSheet),
+    sheetNote: typeof result.sheetNote === 'string' ? result.sheetNote : undefined,
+  };
 }
 
 export async function dbUpdateShopeeOrder(id: string, orderData: Partial<ShopeeOrder>): Promise<ShopeeOrder> {
