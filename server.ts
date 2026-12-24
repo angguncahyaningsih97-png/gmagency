@@ -4,7 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 
 // Self-healing: if the user deletes the .env file, recreate it from process.env variables so Vite can build with correct variables
-if (!fs.existsSync('.env')) {
+if (!process.env.VERCEL && !fs.existsSync('.env')) {
   let envContent = '';
   if (process.env.VITE_SUPABASE_URL) envContent += `VITE_SUPABASE_URL=${process.env.VITE_SUPABASE_URL}\n`;
   if (process.env.VITE_SUPABASE_ANON_KEY) envContent += `VITE_SUPABASE_ANON_KEY=${process.env.VITE_SUPABASE_ANON_KEY}\n`;
@@ -243,7 +243,7 @@ function verifyAndHealQrisAssets() {
     console.error('Error verifying QRIS integrity:', err);
   }
 }
-verifyAndHealQrisAssets();
+if (!process.env.VERCEL) verifyAndHealQrisAssets();
 
 // Anti-tamper protected route for QRIS image:
 // Serves verified in-memory buffer with immutable cache, SHA-256 ETag, and strict security headers
@@ -353,7 +353,7 @@ app.get('/api/stats', requireAuth, (req, res, next) => {
 });
 
 // Path to JSON database
-const DB_DIR = path.join(process.cwd(), 'src', 'data');
+const DB_DIR = process.env.VERCEL ? path.join('/tmp', 'gmagency-data') : path.join(process.cwd(), 'src', 'data');
 const DB_PATH = path.join(DB_DIR, 'db.json');
 
 function isDummyOrder(o: any): boolean {
@@ -3571,4 +3571,6 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!process.env.VERCEL) startServer();
+
+export default app;
