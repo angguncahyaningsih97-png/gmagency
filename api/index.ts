@@ -1,4 +1,6 @@
-import app from '../server';
+import backend from '../.server-build/server.cjs';
+
+const app = backend.default ?? backend;
 
 export default function handler(req: any, res: any) {
   const url = new URL(req.url || '/', 'http://localhost');
