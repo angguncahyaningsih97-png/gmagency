@@ -667,7 +667,11 @@ export function normalizeTargetLink(raw: string): NormalizedLinkInfo {
   } else if (/^(www\.|instagram\.com|tiktok\.com|vt\.tiktok\.com|vm\.tiktok\.com|facebook\.com|web\.facebook\.com|m\.facebook\.com|fb\.com|youtube\.com|youtu\.be|x\.com|twitter\.com|threads\.net|shopee\.co\.id)/i.test(clean)) {
     clean = `https://${clean}`;
   } else {
-    const phoneDigits = normalizeIndonesianPhoneDigits(clean);
+    const directPhone = normalizeIndonesianPhoneDigits(clean);
+    const leadingPhoneMatch = !directPhone
+      ? clean.match(/^(\+?\s*62[\d\s\-]{7,18}|[oO0]8[\d\s\-]{7,16})(?=\s*[\(\/,;a-zA-Z]|$)/)
+      : null;
+    const phoneDigits = directPhone || (leadingPhoneMatch ? normalizeIndonesianPhoneDigits(leadingPhoneMatch[1]) : null);
     if (phoneDigits) {
       return {
         canonicalUrl: phoneDigits,

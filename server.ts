@@ -28,7 +28,7 @@ import { INITIAL_TESTIMONIALS } from './src/data/initialTestimonials';
 import { Order, Product, PaymentStatus, MapsReview, ShopeeOrder, TestimonialItem } from './src/types';
 import { createClient } from '@supabase/supabase-js';
 import { loginHandler, meHandler, requireAuth, requireRole, saveAuthOverride, getSlotIndicatorName, AuthenticatedRequest } from './server/auth';
-import { AssignmentField, changedAssignments, getPrivateWorkerSheetConfig, hasPrivateWorkerSheets, loadAssignmentSnapshot, readPrivateWorkerSheets, saveAssignmentSnapshot, snapshotAssignments, WorkerSheetConflict, writePrivateAssignment } from './server/privateWorkerSheets';
+import { AssignmentField, changedAssignments, getPrivateWorkerSheetConfig, hasPrivateWorkerSheets, loadAssignmentSnapshot, readPrivateWorkerSheets, readPrivateWorkerSheetsResilient, saveAssignmentSnapshot, snapshotAssignments, WorkerSheetConflict, writePrivateAssignment } from './server/privateWorkerSheets';
 import {
   createSupabaseImportAdapter,
   generateImportPreview,
@@ -732,7 +732,7 @@ async function loadWorkerSheetConfig(): Promise<WorkerSheetConfig> {
       .from(CATALOG_BUCKET_NAME)
       .getPublicUrl(WORKER_SHEET_CONFIG_FILE);
     if (pubData?.publicUrl) {
-      const resp = await fetch(`${pubData.publicUrl}?t=${Date.now()}`);
+      const resp = await fetch(`${pubData.publicUrl}?t=${Date.now()}`, { signal: AbortSignal.timeout(8000) });
       if (resp.ok) {
         const cloudCfg = await resp.json();
         if (cloudCfg && typeof cloudCfg === 'object') {
@@ -2567,6 +2567,20 @@ app.post('/api/shopee_orders/sync-workers', requireRole('admin', 'adminshp'), as
   }
 });
 
+function assignmentsEqual(
+  a?: ReturnType<typeof snapshotAssignments>,
+  b?: ReturnType<typeof snapshotAssignments>
+): boolean {
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [key, valA] of a) {
+    const valB = b.get(key);
+    if (!valB || valA.identity !== valB.identity || valA.worker !== valB.worker || valA.number !== valB.number) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function runAutoWorkerSync(force: boolean, clientSheetUrl: string) {
   const emptyCounts = {
     updatedWorkersCount: 0,
@@ -2591,9 +2605,27 @@ async function runAutoWorkerSync(force: boolean, clientSheetUrl: string) {
   lastAutoWorkerSyncMs = Date.now();
 
   const adapter = createSupabaseImportAdapter();
-  const privateTabs = usePrivateSheets ? await readPrivateWorkerSheets() : undefined;
+  let privateTabs: Awaited<ReturnType<typeof readPrivateWorkerSheets>> | undefined;
+  let tabErrors: Array<{ tabName: string; message: string }> = [];
+  if (usePrivateSheets) {
+    const resilient = await readPrivateWorkerSheetsResilient();
+    privateTabs = resilient.tabs;
+    tabErrors = resilient.errors;
+    if (tabErrors.length > 0) {
+      console.warn('Private worker sheet read warnings:', tabErrors.map(e => `${e.tabName}: ${e.message}`).join(' | '));
+    }
+    if (privateTabs.length === 0) {
+      throw new Error(tabErrors[0]?.message || 'Semua spreadsheet bot gagal dibaca.');
+    }
+  }
   const currentAssignments = privateTabs ? snapshotAssignments(privateTabs) : undefined;
-  if (currentAssignments && !lastSheetAssignments) lastSheetAssignments = await loadAssignmentSnapshot();
+  if (currentAssignments && !lastSheetAssignments) {
+    try {
+      lastSheetAssignments = await loadAssignmentSnapshot();
+    } catch (snapErr) {
+      console.warn('Assignment snapshot load warning (continuing sync):', snapErr instanceof Error ? snapErr.message : snapErr);
+    }
+  }
   const changes = currentAssignments && lastSheetAssignments
     ? changedAssignments(lastSheetAssignments, currentAssignments)
     : undefined;
@@ -2627,10 +2659,13 @@ async function runAutoWorkerSync(force: boolean, clientSheetUrl: string) {
     updatedWorkOrdersCount: recentResult.updatedWorkOrdersCount + changedResult.updatedWorkOrdersCount,
     matchedItems: [...recentResult.matchedItems, ...changedResult.matchedItems],
   } : recentResult;
-  if (result.success && currentAssignments &&
-      JSON.stringify([...currentAssignments]) !== JSON.stringify([...(lastSheetAssignments || [])])) {
-    await saveAssignmentSnapshot(currentAssignments);
-    lastSheetAssignments = currentAssignments;
+  if (result.success && currentAssignments && tabErrors.length === 0 && !assignmentsEqual(currentAssignments, lastSheetAssignments)) {
+    try {
+      await saveAssignmentSnapshot(currentAssignments);
+      lastSheetAssignments = currentAssignments;
+    } catch (snapSaveErr) {
+      console.warn('Assignment snapshot save warning:', snapSaveErr instanceof Error ? snapSaveErr.message : snapSaveErr);
+    }
   }
 
   if (result.updatedWorkersCount || result.updatedWorkOrdersCount || result.createdOrdersCount) {
@@ -2663,6 +2698,7 @@ async function runAutoWorkerSync(force: boolean, clientSheetUrl: string) {
     waitingTakeCount: result.waitingTakeCount,
     matchedCount: result.matchedCount,
     tabsRead: result.tabsRead,
+    ...(tabErrors.length > 0 ? { tabErrors } : {}),
     sosmedSheetConfigured: privateCfg.sosmedConfigured,
     waSheetConfigured: privateCfg.waConfigured,
     waRowsCount,
@@ -2671,9 +2707,22 @@ async function runAutoWorkerSync(force: boolean, clientSheetUrl: string) {
   };
 }
 
+let autoWorkerSyncStartedAt = 0;
+
 function getWorkerAutoSync(force = false, clientSheetUrl = '') {
+  if (autoWorkerSyncInFlight && Date.now() - autoWorkerSyncStartedAt > 60000) {
+    console.warn('Resetting stale autoWorkerSyncInFlight lock after 60s');
+    autoWorkerSyncInFlight = undefined;
+    workerSheetLock = Promise.resolve();
+  }
   if (!autoWorkerSyncInFlight) {
-    autoWorkerSyncInFlight = withWorkerSheetLock(() => runAutoWorkerSync(force, clientSheetUrl)).finally(() => {
+    autoWorkerSyncStartedAt = Date.now();
+    autoWorkerSyncInFlight = withWorkerSheetLock(() =>
+      Promise.race([
+        runAutoWorkerSync(force, clientSheetUrl),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Sinkronisasi worker melewati batas waktu 55 detik.')), 55000)),
+      ])
+    ).finally(() => {
       autoWorkerSyncInFlight = undefined;
     });
   }
@@ -2804,8 +2853,9 @@ app.post('/api/shopee_orders/auto-sync-workers', requireRole('admin', 'adminshp'
     const clientSheetUrl = typeof body.sheetUrl === 'string' ? body.sheetUrl.trim() : '';
     return res.json(await getWorkerAutoSync(Boolean(body.force), clientSheetUrl));
   } catch (err: any) {
-    console.warn('Auto worker sync warning:', err?.message || err);
-    return res.status(502).json({ success: false, error: 'Gagal auto-sync worker sheet.' });
+    const message = err instanceof Error && err.message ? err.message : 'Gagal auto-sync worker sheet.';
+    console.warn('Auto worker sync warning:', message);
+    return res.status(502).json({ success: false, error: message });
   }
 });
 
