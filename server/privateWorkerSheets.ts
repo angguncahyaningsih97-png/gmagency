@@ -72,7 +72,8 @@ async function fetchSinglePrivateSheet(id: string, tabName: string): Promise<Par
     });
   };
   let token = await getToken();
-  let response = await runFetch(token, 'KELOLADATA');
+  let sheetName = 'KELOLADATA';
+  let response = await runFetch(token, sheetName);
   if (response.status === 401) {
     cachedToken = undefined;
     token = await getToken();
@@ -80,7 +81,10 @@ async function fetchSinglePrivateSheet(id: string, tabName: string): Promise<Par
   }
   if (response.status === 400 && tabName !== 'KELOLADATA') {
     const fallbackResponse = await runFetch(token, tabName);
-    if (fallbackResponse.ok) response = fallbackResponse;
+    if (fallbackResponse.ok) {
+      response = fallbackResponse;
+      sheetName = tabName;
+    }
   }
   if (!response.ok) throw new Error(`Spreadsheet ${tabName} tidak bisa dibaca (HTTP ${response.status}).`);
   const data = await response.json();
@@ -94,7 +98,7 @@ async function fetchSinglePrivateSheet(id: string, tabName: string): Promise<Par
   if (!headers[0] || probeCols.dateIdx < 0) {
     headers[0] = 'Tanggal';
   }
-  return { tabName, headers, rows: rows.map((row, i) => ({ rowNumber: i + 2, cells: cells(row) })) };
+  return { tabName, sheetName, headers, rows: rows.map((row, i) => ({ rowNumber: i + 2, cells: cells(row) })) };
 }
 
 export async function readPrivateWorkerSheetsResilient(
@@ -136,6 +140,11 @@ function sourceTab(orderType: ExistingOrderRecord['order_type']) {
 export type AssignmentField = 'work_order' | 'worker_id';
 
 export class WorkerSheetConflict extends Error {}
+export class SheetValueConflict extends WorkerSheetConflict {
+  constructor(public readonly currentValue: string) {
+    super('Nilai di spreadsheet berbeda. Periksa sebelum menggantinya.');
+  }
+}
 
 export function findAssignmentRow(
   tab: ParsedSheetTabResult,
@@ -365,7 +374,7 @@ export function changedAssignments(previous: AssignmentSnapshot, next: Assignmen
 
 export async function writePrivateAssignment(
   order: ExistingOrderRecord, orders: ExistingOrderRecord[], field: AssignmentField, value: string,
-  baseline?: AssignmentSnapshot,
+  expectedSheetValue?: string,
 ) {
   const primaryTabName = sourceTab(order.order_type);
   const [primaryTab] = await readPrivateWorkerSheets(order.order_type);
@@ -404,20 +413,16 @@ export async function writePrivateAssignment(
   const { rowNumber, cells, cols } = located;
   const index = field === 'worker_id' ? cols.workerIdx : cols.noOrderIdx;
   const oldValue = cleanWorkerValue(cells[index]);
-  const lastWorker = cleanWorkerValue(order.worker_id);
-  const recorded = baseline?.get(matchedTab.tabName + ':' + rowNumber);
-  const latest = snapshotAssignments([{ ...matchedTab, rows: [{ rowNumber, cells }] }]).get(matchedTab.tabName + ':' + rowNumber);
-  const knownHistoricalWorker = lastWorker && recorded?.identity === latest?.identity && recorded?.worker === digest(oldValue);
   if (oldValue === value) return;
-  if (oldValue && (field === 'work_order' || (oldValue.toLowerCase() !== lastWorker.toLowerCase() && !knownHistoricalWorker))) {
-    throw new WorkerSheetConflict(field === 'work_order'
-      ? 'No Order sudah terisi di spreadsheet. Muat ulang untuk melihat nomor tersebut.'
-      : 'Worker baru tercatat di spreadsheet. Muat ulang sebelum menggantinya.');
+  const expected = cleanWorkerValue(expectedSheetValue ?? order[field]);
+  if (oldValue.toLowerCase() !== expected.toLowerCase()) {
+    throw new SheetValueConflict(oldValue);
   }
   const token = await getToken(true);
   const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
   const base = `https://sheets.googleapis.com/v4/spreadsheets/${source.id}/values/`;
-  const rowRange = encodeURIComponent(`'KELOLADATA'!A${rowNumber}:Z${rowNumber}`);
+  const sheetName = (matchedTab.sheetName || 'KELOLADATA').replace(/'/g, "''");
+  const rowRange = encodeURIComponent(`'${sheetName}'!A${rowNumber}:Z${rowNumber}`);
   const check = await fetch(base + rowRange, { headers, signal: AbortSignal.timeout(12000) });
   if (!check.ok) throw new Error('Baris spreadsheet gagal dibaca ulang.');
   const live = (await check.json()).values?.[0]?.map(String) || [];
@@ -426,11 +431,13 @@ export async function writePrivateAssignment(
   if (trackedColumns.some(column => (live[column] || '') !== (cells[column] || ''))) {
     throw new WorkerSheetConflict('Baris spreadsheet baru berubah. Muat ulang sebelum menyimpan.');
   }
-  const range = encodeURIComponent(`'KELOLADATA'!${colLetter(index)}${rowNumber}`);
+  const range = encodeURIComponent(`'${sheetName}'!${colLetter(index)}${rowNumber}`);
   const response = await fetch(base + range + '?valueInputOption=RAW&includeValuesInResponse=true', {
     method: 'PUT', headers, body: JSON.stringify({ values: [[value]] }), signal: AbortSignal.timeout(12000),
   });
-  if (!response.ok) throw new Error(`Spreadsheet menolak penyimpanan (HTTP ${response.status}).`);
+  if (!response.ok) throw new Error(response.status === 403
+    ? 'Akses tulis Google Sheets ditolak. Periksa izin Editor dan proteksi sel.'
+    : `Spreadsheet menolak penyimpanan (HTTP ${response.status}).`);
   if ((await response.json()).updatedData?.values?.[0]?.[0] !== value) {
     throw new Error('Spreadsheet belum mengonfirmasi perubahan.');
   }

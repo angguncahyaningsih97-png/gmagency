@@ -1,6 +1,6 @@
 import React, { useId, useState } from 'react';
 import { Check, Pencil, X } from 'lucide-react';
-import { dbSaveSheetAssignment } from '../lib/supabase';
+import { dbSaveSheetAssignment, SheetAssignmentConflict } from '../lib/supabase';
 
 const workerOptions = ['branden', 'rehhh', 'Rembo|| GM', 'Dana', 'bunga', 'Romo'];
 
@@ -24,23 +24,29 @@ export function SheetAssignmentField({ orderId, field, value, disabled, onSaved 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [syncNote, setSyncNote] = useState('');
+  const [conflictingValue, setConflictingValue] = useState<string | null>(null);
   const canSave = Boolean(draft?.trim());
 
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
+  async function save(event?: React.FormEvent, expectedSheetValue?: string) {
+    event?.preventDefault();
     if (saving || !draft || !canSave) return;
     setSaving(true);
     setError('');
     setSyncNote('');
+    setConflictingValue(null);
     try {
-      const result = await dbSaveSheetAssignment(orderId, field, draft.trim(), original);
+      const result = await dbSaveSheetAssignment(orderId, field, draft.trim(), original, expectedSheetValue);
       onSaved(result.value);
       if (!result.syncedToSheet && result.sheetNote) {
         setSyncNote(result.sheetNote);
       }
       setDraft(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan perubahan.');
+      if (err instanceof SheetAssignmentConflict) {
+        setConflictingValue(err.sheetValue);
+      } else {
+        setError(err instanceof Error ? err.message : 'Gagal menyimpan perubahan.');
+      }
     } finally {
       setSaving(false);
     }
@@ -48,15 +54,15 @@ export function SheetAssignmentField({ orderId, field, value, disabled, onSaved 
 
   if (draft !== null && editable) {
     return (
-      <form onSubmit={save} className="space-y-1 text-left">
+      <form onSubmit={event => void save(event)} className="space-y-1 text-left">
         <div className="flex items-center gap-1">
           {isNumber ? (
-            <input autoFocus aria-label={label} value={draft} onChange={e => setDraft(e.target.value)}
+            <input autoFocus aria-label={label} value={draft} onChange={e => { setDraft(e.target.value); setConflictingValue(null); }}
               disabled={saving} maxLength={100} required placeholder="Isi No Order"
               className="w-24 rounded border border-indigo-300 bg-white px-1.5 py-1 text-[10px] text-slate-900 placeholder:text-slate-400"/>
           ) : (
             <>
-              <input autoFocus list={listId} aria-label={label} value={draft} onChange={e => setDraft(e.target.value)}
+              <input autoFocus list={listId} aria-label={label} value={draft} onChange={e => { setDraft(e.target.value); setConflictingValue(null); }}
                 disabled={saving} maxLength={100} required placeholder="Pilih / ketik"
                 className="w-28 min-w-0 rounded border border-indigo-300 bg-white px-1.5 py-1 text-[10px] text-slate-900 placeholder:text-slate-400"/>
               <datalist id={listId}>
@@ -72,6 +78,15 @@ export function SheetAssignmentField({ orderId, field, value, disabled, onSaved 
           </button>
         </div>
         {error && <p role="alert" className="max-w-40 whitespace-normal text-[10px] text-red-700">{error}</p>}
+        {conflictingValue !== null && (
+          <div role="alert" className="max-w-48 space-y-1 text-[10px] text-amber-800">
+            <p>Sheet saat ini berisi “{conflictingValue || 'kosong'}”. Ganti dengan “{draft.trim()}”?</p>
+            <button type="button" disabled={saving} onClick={() => void save(undefined, conflictingValue)}
+              className="rounded bg-amber-100 px-2 py-1 font-semibold">
+              Ganti di Sheet
+            </button>
+          </div>
+        )}
       </form>
     );
   }

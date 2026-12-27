@@ -28,7 +28,7 @@ import { INITIAL_TESTIMONIALS } from './src/data/initialTestimonials';
 import { Order, Product, PaymentStatus, MapsReview, ShopeeOrder, TestimonialItem } from './src/types';
 import { createClient } from '@supabase/supabase-js';
 import { loginHandler, meHandler, requireAuth, requireRole, saveAuthOverride, getSlotIndicatorName, AuthenticatedRequest } from './server/auth';
-import { AssignmentField, changedAssignments, getPrivateWorkerSheetConfig, hasPrivateWorkerSheets, loadAssignmentSnapshot, readPrivateWorkerSheets, readPrivateWorkerSheetsResilient, saveAssignmentSnapshot, snapshotAssignments, WorkerSheetConflict, writePrivateAssignment } from './server/privateWorkerSheets';
+import { AssignmentField, changedAssignments, getPrivateWorkerSheetConfig, hasPrivateWorkerSheets, loadAssignmentSnapshot, readPrivateWorkerSheets, readPrivateWorkerSheetsResilient, saveAssignmentSnapshot, snapshotAssignments, SheetValueConflict, WorkerSheetConflict, writePrivateAssignment } from './server/privateWorkerSheets';
 import {
   createSupabaseImportAdapter,
   generateImportPreview,
@@ -2731,10 +2731,12 @@ function getWorkerAutoSync(force = false, clientSheetUrl = '') {
 
 app.patch('/api/shopee_orders/:id/sheet-assignment', requireRole('admin', 'adminshp'), async (req: AuthenticatedRequest, res) => {
   const id = req.params.id;
-  const { field, value, previous } = req.body || {};
+  const { field, value, previous, expectedSheetValue } = req.body || {};
   if (!/^[\w-]{1,128}$/.test(id) || (field !== 'worker_id' && field !== 'work_order') ||
       typeof value !== 'string' || !cleanWorkerValue(value) || value.trim().length > 100 ||
-      /[\r\n\u0000-\u001f]/.test(value) || typeof previous !== 'string') {
+      /[\r\n\u0000-\u001f]/.test(value) || typeof previous !== 'string' ||
+      (expectedSheetValue !== undefined && (typeof expectedSheetValue !== 'string' ||
+        expectedSheetValue.length > 100 || /[\r\n\u0000-\u001f]/.test(expectedSheetValue)))) {
     return res.status(400).json({ error: 'Isian Worker atau No Order tidak valid.' });
   }
   try {
@@ -2768,7 +2770,31 @@ app.patch('/api/shopee_orders/:id/sheet-assignment', requireRole('admin', 'admin
         return { http: 403, error: 'Pesanan ini hanya bisa diedit oleh admin yang menginput.' };
       }
 
-      // 1. Always persist to database (Web -> DB) so admins are never blocked by unmatched spreadsheet rows.
+      const current = cleanWorkerValue(order[assignment]);
+      if (current !== cleanWorkerValue(previous) && current !== nextValue) {
+        return { http: 409, error: 'Nilai di web sudah berubah. Muat ulang sebelum menyimpan.' };
+      }
+      if (!hasPrivateWorkerSheets()) {
+        return { http: 503, error: 'Integrasi Google Sheets belum aktif. Perubahan belum disimpan.' };
+      }
+      const date = toWibDateString(order.created_at);
+      if (!date) return { http: 400, error: 'Tanggal pesanan tidak valid untuk sinkronisasi.' };
+      try {
+        const nearbyOrders = adapter.hasSecretKey()
+          ? await adapter.fetchExistingOrders(shiftWibDate(date, -1) || date, shiftWibDate(date, 1) || date)
+          : [order];
+        await writePrivateAssignment(order, nearbyOrders, assignment, nextValue, expectedSheetValue);
+      } catch (sheetErr) {
+        if (sheetErr instanceof SheetValueConflict) {
+          return { http: 409, error: sheetErr.message, sheetValue: sheetErr.currentValue };
+        }
+        if (sheetErr instanceof WorkerSheetConflict) return { http: 409, error: sheetErr.message };
+        console.warn('Two-way sheet write failed:', sheetErr instanceof Error ? sheetErr.message : 'unknown');
+        return { http: 502, error: sheetErr instanceof Error
+          ? sheetErr.message : 'Google Sheets belum dapat menyimpan perubahan.' };
+      }
+
+      // The sheet has confirmed the value. Persist the same assignment in the web database.
       const patch = { [assignment]: nextValue };
       let dbUpdated = false;
       if (order[assignment] === nextValue) {
@@ -2777,7 +2803,7 @@ app.patch('/api/shopee_orders/:id/sheet-assignment', requireRole('admin', 'admin
         const { error } = await adapter.updateShopeeOrderWorker(id, patch, order);
         if (error) {
           console.warn('Direct DB assignment update failed via secret adapter:', error);
-          return { http: 500, error: 'Gagal menyimpan perubahan ke database.' };
+          return { http: 500, error: 'Sheet sudah tersimpan, tetapi web gagal menyimpan. Coba simpan lagi.' };
         }
         dbUpdated = true;
       } else if (supabase && !serverSupabaseFailed) {
@@ -2800,44 +2826,14 @@ app.patch('/api/shopee_orders/:id/sheet-assignment', requireRole('admin', 'admin
         dbUpdated = true;
       }
       if (!dbUpdated) {
-        return { http: 500, error: 'Gagal menyimpan perubahan ke database.' };
+        return { http: 500, error: 'Sheet sudah tersimpan, tetapi web gagal menyimpan. Coba simpan lagi.' };
       }
 
       lastWorkerChangesAt = Math.max(Date.now(), lastWorkerChangesAt + 1);
       clearServerSupabaseCache('shopee_orders');
       clearServerSupabaseCache('shopee-orders');
 
-      // 2. Best-effort two-way sync to Google Sheets (Web -> Sheet) whenever configured & row matches.
-      let syncedToSheet = false;
-      let sheetNote = '';
-      if (!hasPrivateWorkerSheets()) {
-        sheetNote = 'Tersimpan di web (integrasi spreadsheet belum aktif).';
-      } else {
-        const date = toWibDateString(order.created_at);
-        if (!date) {
-          sheetNote = 'Tersimpan di web (tanggal pesanan belum valid untuk sync sheet).';
-        } else {
-          try {
-            const nearbyOrders = adapter.hasSecretKey()
-              ? await adapter.fetchExistingOrders(shiftWibDate(date, -1) || date, shiftWibDate(date, 1) || date)
-              : [order];
-            if (!lastSheetAssignments && adapter.hasSecretKey()) {
-              lastSheetAssignments = await loadAssignmentSnapshot().catch(() => undefined);
-            }
-            await writePrivateAssignment(order, nearbyOrders, assignment, nextValue, lastSheetAssignments);
-            syncedToSheet = true;
-          } catch (sheetErr) {
-            if (sheetErr instanceof WorkerSheetConflict) {
-              sheetNote = `Tersimpan di web (${sheetErr.message})`;
-            } else {
-              console.warn('Two-way sheet push skipped:', sheetErr instanceof Error ? sheetErr.message : 'unknown');
-              sheetNote = 'Tersimpan di web (spreadsheet belum merespons).';
-            }
-          }
-        }
-      }
-
-      return { http: 200, value: nextValue, syncedToSheet, ...(sheetNote ? { sheetNote } : {}) };
+      return { http: 200, value: nextValue, syncedToSheet: true };
     });
     const { http, ...body } = result;
     return res.status(http).json(body);
