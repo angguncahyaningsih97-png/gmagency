@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { SheetValueConflict, WorkerSheetConflict, writePrivateAssignment } from '../server/privateWorkerSheets';
+import { readPrivateWorkerSheets, SheetValueConflict, WorkerSheetConflict, writePrivateAssignment } from '../server/privateWorkerSheets';
 import type { ExistingOrderRecord } from '../server/reportSosmedImport';
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -78,4 +78,31 @@ test('reports Google write permission failures', async () => {
   try {
     await assert.rejects(writePrivateAssignment(order, [order], 'worker_id', 'Romo'), /Akses tulis Google Sheets ditolak/);
   } finally { mock.restore(); }
+});
+
+test('uses the physical monthly row when KELOLADATA contains a broken reference', async () => {
+  const original = globalThis.fetch;
+  const calls: Array<{ url: string; method: string }> = [];
+  const monthlyHeaders = [...headers];
+  const monthlyRow = [...row];
+  [monthlyHeaders[6], monthlyHeaders[7]] = [monthlyHeaders[7], monthlyHeaders[6]];
+  [monthlyRow[6], monthlyRow[7]] = [monthlyRow[7], monthlyRow[6]];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = decodeURIComponent(String(input));
+    const method = init?.method || 'GET';
+    calls.push({ url, method });
+    if (url.includes('oauth2.googleapis.com')) return Response.json({ access_token: 'test-token', expires_in: 3600 });
+    if (method === 'PUT') return Response.json({ updatedData: { values: [['Romo']] } });
+    if (url.includes('?fields=sheets')) return Response.json({ sheets: [{ properties: { title: 'Desember' } }] });
+    if (url.includes("'KELOLADATA'")) return Response.json({ values: [headers, ['#REF!']] });
+    if (url.includes("'Desember'!A2:Z2")) return Response.json({ values: [monthlyRow] });
+    if (url.includes("'Desember'!")) return Response.json({ values: [monthlyHeaders, monthlyRow] });
+    throw new Error('Unexpected request');
+  }) as typeof fetch;
+  try {
+    const [tab] = await readPrivateWorkerSheets(order.order_type);
+    assert.equal(tab.rows[0].sourceSheet, 'Desember');
+    await writePrivateAssignment(order, [order], 'worker_id', 'Romo');
+    assert.ok(calls.some(call => call.method === 'PUT' && call.url.includes("'Desember'!G2")));
+  } finally { globalThis.fetch = original; }
 });

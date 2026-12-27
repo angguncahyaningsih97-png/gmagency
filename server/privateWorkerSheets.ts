@@ -63,7 +63,13 @@ export function getPrivateWorkerSheetConfig() {
   };
 }
 
-async function fetchSinglePrivateSheet(id: string, tabName: string): Promise<ParsedSheetTabResult> {
+const monthTabs = [
+  ['Januari', 'January'], ['Februari', 'February'], ['Maret', 'March'], ['April'],
+  ['Mei', 'May'], ['Juni', 'June'], ['Juli', 'July'], ['Agustus', 'August'],
+  ['September'], ['Oktober', 'October'], ['November'], ['Desember', 'December'],
+];
+
+async function fetchSinglePrivateSheet(id: string, tabName: string, explicitSheet?: string): Promise<ParsedSheetTabResult> {
   if (!/^[\w-]+$/.test(id)) throw new Error(`ID spreadsheet ${tabName} tidak valid.`);
   const runFetch = async (token: string, sheetTabName: string) => {
     const range = encodeURIComponent(`'${sheetTabName}'!A1:Z`);
@@ -72,14 +78,14 @@ async function fetchSinglePrivateSheet(id: string, tabName: string): Promise<Par
     });
   };
   let token = await getToken();
-  let sheetName = 'KELOLADATA';
+  let sheetName = explicitSheet || 'KELOLADATA';
   let response = await runFetch(token, sheetName);
   if (response.status === 401) {
     cachedToken = undefined;
     token = await getToken();
-    response = await runFetch(token, 'KELOLADATA');
+    response = await runFetch(token, sheetName);
   }
-  if (response.status === 400 && tabName !== 'KELOLADATA') {
+  if (!explicitSheet && response.status === 400 && tabName !== 'KELOLADATA') {
     const fallbackResponse = await runFetch(token, tabName);
     if (fallbackResponse.ok) {
       response = fallbackResponse;
@@ -101,6 +107,54 @@ async function fetchSinglePrivateSheet(id: string, tabName: string): Promise<Par
   return { tabName, sheetName, headers, rows: rows.map((row, i) => ({ rowNumber: i + 2, cells: cells(row) })) };
 }
 
+async function readMonthlySourceTabs(id: string, tabName: string): Promise<ParsedSheetTabResult[]> {
+  const token = await getToken();
+  const response = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${id}?fields=sheets(properties(title))`,
+    { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(12000) },
+  );
+  if (!response.ok) throw new Error(`Daftar tab ${tabName} gagal dibaca (HTTP ${response.status}).`);
+  const data = await response.json();
+  const titles: string[] = (data.sheets || []).map((sheet: any) => sheet.properties?.title).filter(Boolean);
+  const monthly = monthTabs.flatMap(names => {
+    const title = titles.find(t => names.some(name => name.toLowerCase() === t.toLowerCase()));
+    return title ? [title] : [];
+  });
+  return Promise.all(monthly.map(title => fetchSinglePrivateSheet(id, tabName, title)));
+}
+
+async function fetchWorkerSource(id: string, tabName: string): Promise<ParsedSheetTabResult> {
+  const aggregate = await fetchSinglePrivateSheet(id, tabName);
+  const cols = detectColumns(aggregate.headers);
+  const broken = aggregate.rows.some(({ cells }) => cells.slice(0, 3).some(cell => /^#REF!/.test(cell.trim()))) &&
+    !aggregate.rows.some(({ cells }) => cleanWorkerValue(cells[cols.noOrderIdx]));
+  if (!broken) return aggregate;
+
+  const monthly = await readMonthlySourceTabs(id, tabName);
+  if (!monthly.length) throw new Error(`KELOLADATA mengalami #REF! dan tab bulanan tidak ditemukan di ${tabName}.`);
+  const headers = monthly[0].headers;
+  const canonicalCols = detectColumns(headers);
+  const normalizeHeader = (value: string) => value.toLowerCase().trim().replace(/\s+/g, ' ');
+  const rows: ParsedSheetTabResult['rows'] = [];
+  for (const tab of monthly) {
+    const indices = headers.map(header => tab.headers.findIndex(h => normalizeHeader(h) === normalizeHeader(header)));
+    const tabCols = detectColumns(tab.headers);
+    if (tabCols.noOrderIdx < 0 || tabCols.workerIdx < 0 ||
+        indices[canonicalCols.noOrderIdx] !== tabCols.noOrderIdx || indices[canonicalCols.workerIdx] !== tabCols.workerIdx) {
+      throw new Error(`Kolom No Order atau Worker pada tab ${tab.sheetName} tidak sesuai.`);
+    }
+    for (const row of tab.rows) {
+      // Stable synthetic IDs keep snapshot keys distinct across monthly tabs.
+      rows.push({
+        rowNumber: (monthTabs.findIndex(names => names.some(n => n.toLowerCase() === tab.sheetName?.toLowerCase())) + 1) * 1000000 + row.rowNumber,
+        cells: indices.map(index => index < 0 ? '' : row.cells[index] || ''),
+        sourceSheet: tab.sheetName, sourceRow: row.rowNumber,
+      });
+    }
+  }
+  return { tabName, headers, rows };
+}
+
 export async function readPrivateWorkerSheetsResilient(
   orderType?: ExistingOrderRecord['order_type']
 ): Promise<{ tabs: ParsedSheetTabResult[]; errors: Array<{ tabName: string; message: string }> }> {
@@ -110,7 +164,7 @@ export async function readPrivateWorkerSheetsResilient(
     console.warn('WORKER_BOT_WA_SHEET_ID belum dikonfigurasi — auto-sync JASA SPAM WHATSAPP tidak aktif.');
   }
   const selected = sources().filter(({ tabName }) => !orderType || tabName === sourceTab(orderType));
-  const settled = await Promise.allSettled(selected.map(({ id, tabName }) => fetchSinglePrivateSheet(id, tabName)));
+  const settled = await Promise.allSettled(selected.map(({ id, tabName }) => fetchWorkerSource(id, tabName)));
   const tabs: ParsedSheetTabResult[] = [];
   const errors: Array<{ tabName: string; message: string }> = [];
   settled.forEach((entry, idx) => {
@@ -421,17 +475,29 @@ export async function writePrivateAssignment(
   const token = await getToken(true);
   const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
   const base = `https://sheets.googleapis.com/v4/spreadsheets/${source.id}/values/`;
-  const sheetName = (matchedTab.sheetName || 'KELOLADATA').replace(/'/g, "''");
-  const rowRange = encodeURIComponent(`'${sheetName}'!A${rowNumber}:Z${rowNumber}`);
+  const sheetName = (located.sourceSheet || matchedTab.sheetName || 'KELOLADATA').replace(/'/g, "''");
+  const physicalRow = located.sourceRow || rowNumber;
+  let writeIndex = index;
+  let physicalIndices: number[] | undefined;
+  if (located.sourceSheet) {
+    const physical = await fetchSinglePrivateSheet(source.id, primaryTabName, located.sourceSheet);
+    const physicalCols = detectColumns(physical.headers);
+    writeIndex = field === 'worker_id' ? physicalCols.workerIdx : physicalCols.noOrderIdx;
+    if (writeIndex < 0) throw new Error('Kolom tujuan tidak ditemukan pada tab bulanan.');
+    const normalizeHeader = (v: string) => v.toLowerCase().trim().replace(/\s+/g, ' ');
+    physicalIndices = matchedTab.headers.map(h => physical.headers.findIndex(p => normalizeHeader(p) === normalizeHeader(h)));
+  }
+  const rowRange = encodeURIComponent(`'${sheetName}'!A${physicalRow}:Z${physicalRow}`);
   const check = await fetch(base + rowRange, { headers, signal: AbortSignal.timeout(12000) });
   if (!check.ok) throw new Error('Baris spreadsheet gagal dibaca ulang.');
-  const live = (await check.json()).values?.[0]?.map(String) || [];
+  const rawLive: string[] = (await check.json()).values?.[0]?.map(String) || [];
+  const live = physicalIndices ? physicalIndices.map(i => i < 0 ? '' : rawLive[i] || '') : rawLive;
   const trackedColumns = [cols.dateIdx, cols.storeIdx, cols.buyerIdx, cols.linkIdx, cols.qtyIdx, cols.workerIdx, cols.noOrderIdx]
     .filter(column => column >= 0);
   if (trackedColumns.some(column => (live[column] || '') !== (cells[column] || ''))) {
     throw new WorkerSheetConflict('Baris spreadsheet baru berubah. Muat ulang sebelum menyimpan.');
   }
-  const range = encodeURIComponent(`'${sheetName}'!${colLetter(index)}${rowNumber}`);
+  const range = encodeURIComponent(`'${sheetName}'!${colLetter(writeIndex)}${physicalRow}`);
   const response = await fetch(base + range + '?valueInputOption=RAW&includeValuesInResponse=true', {
     method: 'PUT', headers, body: JSON.stringify({ values: [[value]] }), signal: AbortSignal.timeout(12000),
   });

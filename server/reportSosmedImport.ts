@@ -1162,7 +1162,7 @@ export interface ParsedSheetTabResult {
   /** Actual Google Sheets tab, which can differ from the logical source name. */
   sheetName?: string;
   headers: string[];
-  rows: Array<{ rowNumber: number; cells: string[] }>;
+  rows: Array<{ rowNumber: number; cells: string[]; sourceSheet?: string; sourceRow?: number }>;
 }
 
 export async function fetchGoogleSheetTabs(
