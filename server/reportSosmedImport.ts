@@ -1159,6 +1159,8 @@ export function isSosmedRow(params: {
 
 export interface ParsedSheetTabResult {
   tabName: string;
+  /** Actual Google Sheets tab, which can differ from the logical source name. */
+  sheetName?: string;
   headers: string[];
   rows: Array<{ rowNumber: number; cells: string[] }>;
 }

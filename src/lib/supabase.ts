@@ -1833,16 +1833,26 @@ export interface SheetAssignmentSaveResult {
   sheetNote?: string;
 }
 
+export class SheetAssignmentConflict extends Error {
+  constructor(public readonly sheetValue: string) {
+    super('Nilai di spreadsheet berbeda.');
+  }
+}
+
 export async function dbSaveSheetAssignment(
   id: string, field: 'work_order' | 'worker_id', value: string, previous: string,
+  expectedSheetValue?: string,
 ): Promise<SheetAssignmentSaveResult> {
   const response = await requestWithCurrentSession(`/api/shopee_orders/${encodeURIComponent(id)}/sheet-assignment`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ field, value, previous }),
+    body: JSON.stringify({ field, value, previous, expectedSheetValue }),
   });
   if (response.status === 401) throw new Error('Sesi login berakhir. Masuk lagi untuk menyimpan.');
   const result = await response.json().catch(() => null);
+  if (response.status === 409 && typeof result?.sheetValue === 'string') {
+    throw new SheetAssignmentConflict(result.sheetValue);
+  }
   if (!response.ok || typeof result?.value !== 'string') {
     throw new Error(result?.error || 'Gagal menyimpan perubahan Worker / No Order.');
   }
