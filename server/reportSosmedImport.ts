@@ -667,7 +667,11 @@ export function normalizeTargetLink(raw: string): NormalizedLinkInfo {
   } else if (/^(www\.|instagram\.com|tiktok\.com|vt\.tiktok\.com|vm\.tiktok\.com|facebook\.com|web\.facebook\.com|m\.facebook\.com|fb\.com|youtube\.com|youtu\.be|x\.com|twitter\.com|threads\.net|shopee\.co\.id)/i.test(clean)) {
     clean = `https://${clean}`;
   } else {
-    const phoneDigits = normalizeIndonesianPhoneDigits(clean);
+    const directPhone = normalizeIndonesianPhoneDigits(clean);
+    const leadingPhoneMatch = !directPhone
+      ? clean.match(/^(\+?\s*62[\d\s\-]{7,18}|[oO0]8[\d\s\-]{7,16})(?=\s*[\(\/,;a-zA-Z]|$)/)
+      : null;
+    const phoneDigits = directPhone || (leadingPhoneMatch ? normalizeIndonesianPhoneDigits(leadingPhoneMatch[1]) : null);
     if (phoneDigits) {
       return {
         canonicalUrl: phoneDigits,
@@ -2653,14 +2657,22 @@ export async function syncWorkersFromBotSheets(
           const bothHaveTargets = Boolean(linkInfo.canonicalUrl && ex.linkInfo.canonicalUrl);
           const isPlaceholderSheetTarget = !linkInfo.canonicalUrl || linkInfo.hostGroup === 'text';
           const isPlaceholderOrderTarget = !ex.linkInfo.canonicalUrl || ex.linkInfo.hostGroup === 'text';
-          if (bothHaveTargets && linkCmp !== 'EXACT' && !(isPlaceholderSheetTarget && isPlaceholderOrderTarget)) continue;
+          const truncatedOrderPath =
+            ex.linkInfo.hostGroup === 'text' && /^com\/[a-z0-9._-]{3,}/i.test(ex.linkInfo.canonicalUrl)
+              ? ex.linkInfo.canonicalUrl.replace(/^com\//i, '').split(/[/?#]/)[0].toLowerCase()
+              : '';
+          const matchesTruncatedPath = Boolean(
+            truncatedOrderPath && linkInfo.isValidUrl &&
+            (linkInfo.handle === truncatedOrderPath || linkInfo.canonicalUrl.includes('/' + truncatedOrderPath))
+          );
+          if (bothHaveTargets && linkCmp !== 'EXACT' && !(isPlaceholderSheetTarget && isPlaceholderOrderTarget) && !matchesTruncatedPath) continue;
           const buyerCmp = isBuyerCompatible(buyerName, ex.order.buyer_name);
           const needsWorkerOnly = Boolean(
             params.syncWorkersWithoutOrderNo && !sheetOrderNo && workerId && !cleanWorkerValue(ex.order.worker_id)
           );
           const qualifies =
-            (sameNo && (!bothHaveTargets || linkCmp === 'EXACT')) ||
-            (!knownNo && bothHaveTargets && linkCmp === 'EXACT' && (buyerCmp !== 'NONE' || !ex.order.id.startsWith('shp-bot-'))) ||
+            (sameNo && (!bothHaveTargets || linkCmp === 'EXACT' || matchesTruncatedPath)) ||
+            (!knownNo && bothHaveTargets && (linkCmp === 'EXACT' || (matchesTruncatedPath && absDiff === 0 && buyerCmp === 'EXACT')) && (buyerCmp !== 'NONE' || !ex.order.id.startsWith('shp-bot-'))) ||
             (needsWorkerOnly && bothHaveTargets && linkCmp === 'EXACT' && buyerCmp !== 'NONE' && !ex.order.id.startsWith('shp-bot-')) ||
             (!knownNo && !linkInfo.canonicalUrl && !ex.linkInfo.canonicalUrl && buyerCmp !== 'NONE' && !ex.order.id.startsWith('shp-bot-')) ||
             (!knownNo && absDiff === 0 && isPlaceholderSheetTarget && isPlaceholderOrderTarget && buyerCmp === 'EXACT' && !ex.order.id.startsWith('shp-bot-'));

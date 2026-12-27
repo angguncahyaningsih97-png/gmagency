@@ -1073,8 +1073,17 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ force, sheetUrl: savedSheetUrl }),
       });
-      if (!res.ok) return false;
+      if (!res.ok) {
+        if (force) {
+          const errPayload = await res.json().catch(() => null);
+          toast.error(errPayload?.error || `Auto-sync sheet gagal (HTTP ${res.status}).`);
+        }
+        return false;
+      }
       const data = await res.json();
+      if (force && Array.isArray(data?.tabErrors) && data.tabErrors.length > 0) {
+        toast.error(data.tabErrors.map((e: { tabName?: string; message?: string }) => e.message || e.tabName).join(' | '));
+      }
       const changesAt = Number(data?.workerChangesAt) || 0;
       const changed =
         changesAt > workerChangesSeenAt.current ||
@@ -1087,7 +1096,10 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
         clearSupabaseCache('shopee-orders');
       }
       return changed;
-    } catch {
+    } catch (err) {
+      if (force) {
+        toast.error(err instanceof Error ? err.message : 'Auto-sync sheet gagal dihubungi.');
+      }
       return false;
     }
   };

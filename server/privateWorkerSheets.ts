@@ -63,41 +63,70 @@ export function getPrivateWorkerSheetConfig() {
   };
 }
 
-export async function readPrivateWorkerSheets(orderType?: ExistingOrderRecord['order_type']): Promise<ParsedSheetTabResult[]> {
-  const token = await getToken();
+async function fetchSinglePrivateSheet(id: string, tabName: string): Promise<ParsedSheetTabResult> {
+  if (!/^[\w-]+$/.test(id)) throw new Error(`ID spreadsheet ${tabName} tidak valid.`);
+  const runFetch = async (token: string, sheetTabName: string) => {
+    const range = encodeURIComponent(`'${sheetTabName}'!A1:Z`);
+    return fetch(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}`, {
+      headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(12000),
+    });
+  };
+  let token = await getToken();
+  let response = await runFetch(token, 'KELOLADATA');
+  if (response.status === 401) {
+    cachedToken = undefined;
+    token = await getToken();
+    response = await runFetch(token, 'KELOLADATA');
+  }
+  if (response.status === 400 && tabName !== 'KELOLADATA') {
+    const fallbackResponse = await runFetch(token, tabName);
+    if (fallbackResponse.ok) response = fallbackResponse;
+  }
+  if (!response.ok) throw new Error(`Spreadsheet ${tabName} tidak bisa dibaca (HTTP ${response.status}).`);
+  const data = await response.json();
+  const [head, ...rows] = (data.values || []) as unknown[][];
+  const cells = (row: unknown[]) => row.map((value) => String(value ?? '').replace(/^\uFEFF/, ''));
+  const headers = head ? cells(head) : [];
+  const probeCols = detectColumns(headers);
+  if (!head || (probeCols.noOrderIdx < 0 && !/^no\.?\s*order$/i.test(String(head[1] ?? '').trim()))) {
+    throw new Error(`Kolom No Order tidak ditemukan di spreadsheet ${tabName}.`);
+  }
+  if (!headers[0] || probeCols.dateIdx < 0) {
+    headers[0] = 'Tanggal';
+  }
+  return { tabName, headers, rows: rows.map((row, i) => ({ rowNumber: i + 2, cells: cells(row) })) };
+}
+
+export async function readPrivateWorkerSheetsResilient(
+  orderType?: ExistingOrderRecord['order_type']
+): Promise<{ tabs: ParsedSheetTabResult[]; errors: Array<{ tabName: string; message: string }> }> {
   const cfg = getPrivateWorkerSheetConfig();
   if (cfg.sosmedConfigured && !cfg.waConfigured && !warnedMissingWaSheet) {
     warnedMissingWaSheet = true;
     console.warn('WORKER_BOT_WA_SHEET_ID belum dikonfigurasi — auto-sync JASA SPAM WHATSAPP tidak aktif.');
   }
   const selected = sources().filter(({ tabName }) => !orderType || tabName === sourceTab(orderType));
-  return Promise.all(selected.map(async ({ id, tabName }) => {
-    if (!/^[\w-]+$/.test(id)) throw new Error('ID spreadsheet worker tidak valid.');
-    const fetchRange = (sheetTabName: string) => {
-      const range = encodeURIComponent(`'${sheetTabName}'!A1:Z`);
-      return fetch(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}`, {
-        headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(12000),
+  const settled = await Promise.allSettled(selected.map(({ id, tabName }) => fetchSinglePrivateSheet(id, tabName)));
+  const tabs: ParsedSheetTabResult[] = [];
+  const errors: Array<{ tabName: string; message: string }> = [];
+  settled.forEach((entry, idx) => {
+    const tabName = selected[idx].tabName;
+    if (entry.status === 'fulfilled') {
+      tabs.push(entry.value);
+    } else {
+      errors.push({
+        tabName,
+        message: entry.reason instanceof Error ? entry.reason.message : `Gagal membaca ${tabName}.`,
       });
-    };
-    let response = await fetchRange('KELOLADATA');
-    if (response.status === 400 && tabName !== 'KELOLADATA') {
-      const fallbackResponse = await fetchRange(tabName);
-      if (fallbackResponse.ok) response = fallbackResponse;
     }
-    if (!response.ok) throw new Error(`Spreadsheet ${tabName} tidak bisa dibaca (HTTP ${response.status}).`);
-    const data = await response.json();
-    const [head, ...rows] = (data.values || []) as unknown[][];
-    const cells = (row: unknown[]) => row.map((value) => String(value ?? '').replace(/^\uFEFF/, ''));
-    const headers = head ? cells(head) : [];
-    const probeCols = detectColumns(headers);
-    if (!head || (probeCols.noOrderIdx < 0 && !/^no\.?\s*order$/i.test(String(head[1] ?? '').trim()))) {
-      throw new Error(`Kolom No Order tidak ditemukan di spreadsheet ${tabName}.`);
-    }
-    if (!headers[0] || probeCols.dateIdx < 0) {
-      headers[0] = 'Tanggal';
-    }
-    return { tabName, headers, rows: rows.map((row, i) => ({ rowNumber: i + 2, cells: cells(row) })) };
-  }));
+  });
+  return { tabs, errors };
+}
+
+export async function readPrivateWorkerSheets(orderType?: ExistingOrderRecord['order_type']): Promise<ParsedSheetTabResult[]> {
+  const { tabs, errors } = await readPrivateWorkerSheetsResilient(orderType);
+  if (errors.length > 0) throw new Error(errors[0].message);
+  return tabs;
 }
 
 function sourceTab(orderType: ExistingOrderRecord['order_type']) {
