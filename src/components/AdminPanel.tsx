@@ -29,13 +29,14 @@ import { generateMapsReportPDF } from '../utils/pdfGenerator';
 import { MonthlyDateRangePicker, TimeFilterConfig, isWithinCustomTimeframe } from './MonthlyDateRangePicker';
 import { ModernFilterSelect } from './ModernFilterSelect';
 import { FinanceView } from './FinanceView';
+import { PhoneFarmConsoleView } from './PhoneFarmConsoleView';
 import { CsvImportModal } from './CsvImportModal';
 import { WorkerSheetSyncModal } from './WorkerSheetSyncModal';
 import { parseAccountsList } from '../utils/csvExport';
 import { countOperationalOrders, operationalDayKey } from '../utils/operationalOrderCounts';
 import { pauseAutoSyncFor } from '../utils/autoSyncManager';
 import { sanitizeUrl } from '../utils/security';
-import { loginWithBackend, clientLogout, getAuthHeaders, setViewAsShpSlot, requestWithCurrentSession, formatOrderInputerLabel, isFromWebInputer } from '../lib/auth';
+import { loginWithBackend, clientLogout, getAuthHeaders, setViewAsShpSlot, requestWithCurrentSession, formatOrderInputerLabel, isFromWebInputer, isSuperAdminSsoAuthorized, type AuthUser } from '../lib/auth';
 import { GM_LOGO_DATA_URI, GM_LOGO_LOCAL_512 } from '../utils/gmLogoAsset';
 import { 
   TrendingUp, ShoppingBag, DollarSign, Clock, CheckCircle2, 
@@ -52,6 +53,9 @@ interface AdminPanelProps {
   currentLang: Language;
   onInstallApp?: () => void;
   isAuthenticated: boolean;
+  adminUser?: AuthUser | null;
+  viewAsSlot?: string | null;
+  canAccessPhoneFarmServer?: boolean;
 }
 
 const getSlotIndicatorName = (slot: string): string => {
@@ -274,8 +278,9 @@ const Pagination: React.FC<PaginationProps> = ({ currentPage, totalPages, onPage
   );
 };
 
-export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated }: AdminPanelProps) {
+export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated, adminUser, viewAsSlot, canAccessPhoneFarmServer = false }: AdminPanelProps) {
   const t = TRANSLATIONS[currentLang];
+  const canAccessPhoneFarm = isSuperAdminSsoAuthorized(adminUser, viewAsSlot, canAccessPhoneFarmServer);
 
   // Component States
   const [products, setProducts] = useState<Product[]>([]);
@@ -297,8 +302,8 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
   const [isCsvImportModalOpen, setIsCsvImportModalOpen] = useState(false);
   const [isWorkerSyncModalOpen, setIsWorkerSyncModalOpen] = useState(false);
   
-  // Tab states: 'orders' | 'shopee_orders' | 'maps_reviews' | 'maps_reports' | 'keuangan' | 'settings'
-  const [activeTab, setActiveTab] = useState<'orders' | 'shopee_orders' | 'maps_reviews' | 'maps_reports' | 'keuangan' | 'settings'>('shopee_orders');
+  // Tab states: 'orders' | 'shopee_orders' | 'maps_reviews' | 'maps_reports' | 'keuangan' | 'settings' | 'phone_farm'
+  const [activeTab, setActiveTab] = useState<'orders' | 'shopee_orders' | 'maps_reviews' | 'maps_reports' | 'keuangan' | 'settings' | 'phone_farm'>('shopee_orders');
   const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState(false);
 
   // Settings view nested tab states
@@ -524,6 +529,18 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
       window.dispatchEvent(new PopStateEvent('popstate'));
       setTimeout(() => { isTabClicking.current = false; }, 50);
     };
+    const onNavigatePhoneFarm = () => {
+      if (!canAccessPhoneFarm) {
+        toast.error('Akses ditolak — khusus Super Admin');
+        navigateOperational('shopee_orders');
+        return;
+      }
+      isTabClicking.current = true;
+      setActiveTab('phone_farm');
+      window.history.pushState(null, '', '/superadmin/phone-farm');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      setTimeout(() => { isTabClicking.current = false; }, 50);
+    };
 
     window.addEventListener('admin-logout', onNavbarLogout);
     window.addEventListener('admin-refresh', onNavbarRefresh);
@@ -537,6 +554,7 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
     window.addEventListener('admin-navigate-testimonials', onNavigateTestimonials);
     window.addEventListener('admin-navigate-qris', onNavigateQris);
     window.addEventListener('admin-navigate-app-install', onNavigateAppInstall);
+    window.addEventListener('admin-navigate-phone-farm', onNavigatePhoneFarm);
 
     return () => {
       window.removeEventListener('admin-logout', onNavbarLogout);
@@ -551,8 +569,9 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
       window.removeEventListener('admin-navigate-testimonials', onNavigateTestimonials);
       window.removeEventListener('admin-navigate-qris', onNavigateQris);
       window.removeEventListener('admin-navigate-app-install', onNavigateAppInstall);
+      window.removeEventListener('admin-navigate-phone-farm', onNavigatePhoneFarm);
     };
-  }, []);
+  }, [canAccessPhoneFarm]);
 
   // Product CRUD Modal/Form states
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -1288,15 +1307,29 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
   }, [isAuthenticated]);
 
   useEffect(() => {
+    if (!canAccessPhoneFarm && activeTab === 'phone_farm') {
+      setActiveTab('shopee_orders');
+    }
+  }, [canAccessPhoneFarm, activeTab]);
+
+  useEffect(() => {
     const checkLocationRoute = () => {
       if (isTabClicking.current) return;
       const pathname = window.location.pathname.replace(/^\/admin\//, '/superadmin/');
-      if (pathname === '/superadmin/settings' || pathname === '/superadmin/settings/') {
+      if (pathname === '/superadmin/phone-farm' || pathname === '/superadmin/phone-farm/' || pathname === '/phone-farm' || pathname === '/phone-farm/') {
+        if (canAccessPhoneFarm) {
+          setActiveTab('phone_farm');
+        } else {
+          window.history.replaceState(null, '', '/superadmin');
+          setActiveTab('shopee_orders');
+          toast.error('Akses ditolak — khusus Super Admin');
+        }
+      } else if (pathname === '/superadmin/settings' || pathname === '/superadmin/settings/') {
         setActiveTab('settings');
       } else if (pathname === '/superadmin/devpayroll' || pathname === '/superadmin/devpayroll/' || pathname === '/superadmin/keuangan' || pathname === '/superadmin/keuangan/') {
         setActiveTab('keuangan');
       } else if (pathname === '/superadmin' || pathname === '/superadmin/') {
-        setActiveTab(prev => (prev === 'settings' || prev === 'keuangan') ? 'orders' : prev);
+        setActiveTab(prev => (prev === 'settings' || prev === 'keuangan' || prev === 'phone_farm') ? 'orders' : prev);
       }
     };
     checkLocationRoute();
@@ -1304,7 +1337,7 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
     return () => {
       window.removeEventListener('popstate', checkLocationRoute);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, canAccessPhoneFarm]);
 
   // Handle Order Status Update
   const handleUpdateOrderStatus = async (orderId: string, newStatus: PaymentStatus) => {
@@ -2111,8 +2144,8 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
           </div>
         )}
 
-        {/* Conditionally hide the operational dashboard stats if activeTab is 'settings' or 'keuangan' */}
-        {activeTab !== 'settings' && activeTab !== 'keuangan' && (
+        {/* Conditionally hide the operational dashboard stats if activeTab is 'settings', 'keuangan', or 'phone_farm' */}
+        {activeTab !== 'settings' && activeTab !== 'keuangan' && activeTab !== 'phone_farm' && (
           <>
             {/* Quick Access Admin-SHP Bypass Portal */}
             <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl p-4 shadow-sm mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -5164,6 +5197,19 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated 
                 setActiveTab('orders');
                 window.history.pushState(null, '', '/superadmin');
                 window.dispatchEvent(new PopStateEvent('popstate'));
+              }}
+            />
+          )}
+
+          {/* 6. HALAMAN KHUSUS PHONE FARM CONSOLE (Super Admin SSO Guard) */}
+          {activeTab === 'phone_farm' && canAccessPhoneFarm && (
+            <PhoneFarmConsoleView
+              onBackToDashboard={() => {
+                isTabClicking.current = true;
+                setActiveTab('shopee_orders');
+                window.history.pushState(null, '', '/superadmin');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+                setTimeout(() => { isTabClicking.current = false; }, 50);
               }}
             />
           )}

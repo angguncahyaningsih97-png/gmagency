@@ -104,6 +104,74 @@ export function setViewAsShpSlot(slot: string | null): void {
 }
 
 /**
+ * Guard ketat khusus akses Phone Farm Console.
+ * Mengikuti hasil verifikasi server (`GET /api/sso/status`) yang mencocokkan
+ * role database/session asli dengan `process.env.SSO_SUPER_ADMIN_ROLE` (default: `super_admin`).
+ * Fail-closed: mengembalikan false jika belum terverifikasi server atau dalam mode `viewAsSlot`.
+ */
+export function isSuperAdminSsoAuthorized(
+  user: AuthUser | null | undefined,
+  viewAsSlot: string | null = null,
+  serverAllowed: boolean = false
+): boolean {
+  if (!user || viewAsSlot) return false;
+  return serverAllowed === true;
+}
+
+export interface PhoneFarmSsoResult {
+  ok: boolean;
+  status: number;
+  redirectUrl?: string;
+  error?: string;
+}
+
+export async function requestPhoneFarmSsoUrl(): Promise<PhoneFarmSsoResult> {
+  try {
+    const response = await requestWithSessionFallback('/api/sso/issue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const data = await response.json().catch(() => ({} as { redirectUrl?: string; error?: string }));
+    if (!response.ok) {
+      return {
+        ok: false,
+        status: response.status,
+        error:
+          response.status === 401 || response.status === 403
+            ? 'Akses ditolak — khusus Super Admin'
+            : data.error || 'Gagal membuat token SSO Phone Farm Console.',
+      };
+    }
+
+    if (typeof data.redirectUrl !== 'string' || !data.redirectUrl.trim()) {
+      return {
+        ok: false,
+        status: 500,
+        error: 'Server tidak mengembalikan URL tujuan Phone Farm Console.',
+      };
+    }
+
+    const parsed = new URL(data.redirectUrl);
+    const isLocalHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalHost)) {
+      return {
+        ok: false,
+        status: 500,
+        error: 'URL tujuan Phone Farm Console tidak aman.',
+      };
+    }
+
+    return { ok: true, status: 200, redirectUrl: parsed.toString() };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      error: 'Tidak dapat terhubung ke server SSO Phone Farm Console.',
+    };
+  }
+}
+
+/**
  * Resolve simple username input (e.g. "admin", "adminshp1", "worker3", "finance")
  * to the full registered email address in Supabase Auth.
  */

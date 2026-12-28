@@ -27,8 +27,9 @@ import { INITIAL_PRODUCTS } from './src/data/initialProducts';
 import { INITIAL_TESTIMONIALS } from './src/data/initialTestimonials';
 import { Order, Product, PaymentStatus, MapsReview, ShopeeOrder, TestimonialItem } from './src/types';
 import { createClient } from '@supabase/supabase-js';
-import { loginHandler, meHandler, requireAuth, requireRole, saveAuthOverride, getSlotIndicatorName, AuthenticatedRequest } from './server/auth';
-import { AssignmentField, changedAssignments, getPrivateWorkerSheetConfig, hasPrivateWorkerSheets, loadAssignmentSnapshot, readPrivateWorkerSheets, readPrivateWorkerSheetsResilient, saveAssignmentSnapshot, snapshotAssignments, SheetValueConflict, WorkerSheetConflict, writePrivateAssignment } from './server/privateWorkerSheets';
+import { loginHandler, meHandler, requireAuth, requireRole, saveAuthOverride, getSlotIndicatorName, lookupUserRoleIdentity, AuthenticatedRequest } from './server/auth';
+import { isExactSuperAdminRole, resolveConsoleOrigin, signConsoleSsoJwt, verifyConsoleSsoJwt } from './server/sso';
+import { AssignmentField, changedAssignments, getPrivateWorkerSheetConfig, hasPrivateWorkerSheets, loadAssignmentSnapshot, readPrivateWorkerSheets, readPrivateWorkerSheetsResilient, saveAssignmentSnapshot, snapshotAssignments, WorkerSheetConflict, writePrivateAssignment } from './server/privateWorkerSheets';
 import {
   createSupabaseImportAdapter,
   generateImportPreview,
@@ -271,15 +272,18 @@ app.use(express.static(path.join(process.cwd(), 'public')));
 
 // Security headers & safe CORS middleware
 app.use('/api', (req, res, next) => {
-  const origin = req.headers.origin;
-  if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-  } else {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  const isStrictSsoVerify = req.path === '/sso/verify';
+  if (!isStrictSsoVerify) {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
@@ -289,7 +293,7 @@ app.use('/api', (req, res, next) => {
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 
-  if (req.method === 'OPTIONS') {
+  if (req.method === 'OPTIONS' && !isStrictSsoVerify) {
     return res.sendStatus(200);
   }
   next();
@@ -345,6 +349,203 @@ app.post('/api/auth/adminshp/update-password', requireRole('admin'), async (req,
   } catch (err) {
     res.status(500).json({ error: 'Gagal memperbarui password' });
   }
+});
+
+// --- CLIPPER WORKING SPACE SSO TICKET ENDPOINT ---
+function resolveClipperBaseUrl(rawUrl: string | undefined): string | null {
+  const candidate = (rawUrl || 'https://clipper.gmsolution.store').trim();
+  try {
+    const parsed = new URL(candidate);
+    const isLocalHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalHost)) {
+      return null;
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return null;
+  }
+}
+
+app.post('/api/sso/clipper-ticket', requireRole('admin', 'adminshp'), async (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+
+  const ssoSecret = process.env.CLIPPER_SSO_SECRET?.trim();
+  if (!ssoSecret) {
+    return res.status(503).json({
+      error: 'Integrasi SSO Clipper belum dikonfigurasi pada server (CLIPPER_SSO_SECRET kosong).',
+    });
+  }
+
+  const baseUrl = resolveClipperBaseUrl(process.env.CLIPPER_APP_URL);
+  if (!baseUrl) {
+    return res.status(500).json({
+      error: 'Konfigurasi CLIPPER_APP_URL pada server tidak valid.',
+    });
+  }
+
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ error: 'Sesi pengguna tidak ditemukan. Silakan login kembali.' });
+  }
+
+  let clipperRole: 'SUPER_ADMIN' | 'ADMIN' | null = null;
+  if (user.role === 'admin') {
+    clipperRole = 'SUPER_ADMIN';
+  } else if (user.role === 'adminshp') {
+    clipperRole = 'ADMIN';
+  }
+
+  if (!clipperRole) {
+    return res.status(403).json({ error: 'Role akun Anda tidak diizinkan mengakses Clipper Studio.' });
+  }
+
+  const profileLookup = (!user.userId || !user.email)
+    ? await lookupUserRoleIdentity(user.email || user.username)
+    : null;
+
+  const email = (user.email || profileLookup?.email || '').toLowerCase().trim();
+  const rawUsername = (user.username || (email.includes('@') ? email.split('@')[0] : '')).toLowerCase().trim();
+  const username = rawUsername.includes('@') ? rawUsername.split('@')[0] : (rawUsername || 'user');
+  const displayName = (user.name || profileLookup?.displayName || username).trim();
+  const sub = String(user.userId || profileLookup?.userId || username);
+
+  const iat = Math.floor(Date.now() / 1000);
+  const exp = iat + 60;
+  const nonce = crypto.randomBytes(16).toString('hex');
+
+  const payload: Record<string, string | number> = {
+    sub,
+    username,
+    displayName,
+    ...(email ? { email } : {}),
+    role: clipperRole,
+    iat,
+    exp,
+    nonce,
+  };
+
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', ssoSecret)
+    .update(payloadB64)
+    .digest('base64url');
+
+  return res.json({
+    redirectUrl: `${baseUrl}/#sso=${payloadB64}.${signature}`,
+  });
+});
+
+// --- PHONE FARM CONSOLE SSO ENDPOINTS (STRICT SUPER ADMIN ONLY) ---
+async function resolveAuthoritativeUserIdentity(user: NonNullable<AuthenticatedRequest['user']>) {
+  const identifier = user.userId || user.email || user.username;
+  const profileLookup = identifier ? await lookupUserRoleIdentity(identifier) : null;
+  const fallbackLookup = (!profileLookup && (user.email || user.username))
+    ? await lookupUserRoleIdentity(user.email || user.username)
+    : null;
+  const dbRecord = profileLookup || fallbackLookup;
+
+  const effectiveRole = String(dbRecord?.role ?? user.role ?? '').trim().toLowerCase();
+  const email = (dbRecord?.email || user.email || '').toLowerCase().trim();
+  const name = (dbRecord?.displayName || user.name || user.username || '').trim();
+  const sub = String(dbRecord?.userId || user.userId || user.username || '');
+
+  return { sub, email, name, role: effectiveRole };
+}
+
+app.get('/api/sso/status', requireAuth, async (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  if (!req.user) {
+    return res.status(401).json({ canAccessConsole: false });
+  }
+  const identity = await resolveAuthoritativeUserIdentity(req.user);
+  const canAccessConsole = isExactSuperAdminRole(identity.role);
+  return res.json({ canAccessConsole });
+});
+
+app.post('/api/sso/issue', requireAuth, async (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ error: 'Akses ditolak — khusus Super Admin' });
+  }
+
+  const identity = await resolveAuthoritativeUserIdentity(user);
+  if (!isExactSuperAdminRole(identity.role)) {
+    return res.status(403).json({ error: 'Akses ditolak — khusus Super Admin' });
+  }
+
+  const ssoSecret = process.env.SSO_SHARED_SECRET?.trim();
+  if (!ssoSecret) {
+    return res.status(503).json({
+      error: 'Konfigurasi SSO_SHARED_SECRET belum diisi di server.',
+    });
+  }
+
+  const consoleOrigin = resolveConsoleOrigin();
+  if (!consoleOrigin) {
+    return res.status(500).json({
+      error: 'Konfigurasi SSO_CONSOLE_ORIGIN pada server tidak valid.',
+    });
+  }
+
+  const { token } = signConsoleSsoJwt(identity, ssoSecret);
+  return res.json({
+    redirectUrl: `${consoleOrigin}#sso_token=${token}`,
+  });
+});
+
+function applyStrictConsoleCors(req: express.Request, res: express.Response): boolean {
+  const consoleOrigin = resolveConsoleOrigin();
+  if (!consoleOrigin) {
+    res.status(500).json({ valid: false, error: 'Akses khusus Super Admin' });
+    return false;
+  }
+  res.setHeader('Access-Control-Allow-Origin', consoleOrigin);
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Vary', 'Origin');
+
+  const requestOrigin = req.headers.origin;
+  if (typeof requestOrigin === 'string' && requestOrigin.trim() && requestOrigin.trim() !== consoleOrigin) {
+    res.status(403).json({ valid: false, error: 'Akses khusus Super Admin' });
+    return false;
+  }
+  return true;
+}
+
+app.options('/api/sso/verify', (req, res) => {
+  if (!applyStrictConsoleCors(req, res)) return;
+  return res.sendStatus(204);
+});
+
+app.post('/api/sso/verify', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  if (!applyStrictConsoleCors(req, res)) return;
+
+  const ssoSecret = process.env.SSO_SHARED_SECRET?.trim();
+  if (!ssoSecret) {
+    return res.status(503).json({ valid: false, error: 'Akses khusus Super Admin' });
+  }
+
+  const result = verifyConsoleSsoJwt(req.body?.token, ssoSecret);
+  if (!result.valid) {
+    return res.status(result.status).json({
+      valid: false,
+      error: result.error || 'Akses khusus Super Admin',
+    });
+  }
+
+  return res.status(200).json({
+    valid: true,
+    role: result.role,
+    user: result.user,
+  });
 });
 
 app.get('/api/stats', requireAuth, (req, res, next) => {
@@ -2731,12 +2932,10 @@ function getWorkerAutoSync(force = false, clientSheetUrl = '') {
 
 app.patch('/api/shopee_orders/:id/sheet-assignment', requireRole('admin', 'adminshp'), async (req: AuthenticatedRequest, res) => {
   const id = req.params.id;
-  const { field, value, previous, expectedSheetValue } = req.body || {};
+  const { field, value, previous } = req.body || {};
   if (!/^[\w-]{1,128}$/.test(id) || (field !== 'worker_id' && field !== 'work_order') ||
       typeof value !== 'string' || !cleanWorkerValue(value) || value.trim().length > 100 ||
-      /[\r\n\u0000-\u001f]/.test(value) || typeof previous !== 'string' ||
-      (expectedSheetValue !== undefined && (typeof expectedSheetValue !== 'string' ||
-        expectedSheetValue.length > 100 || /[\r\n\u0000-\u001f]/.test(expectedSheetValue)))) {
+      /[\r\n\u0000-\u001f]/.test(value) || typeof previous !== 'string') {
     return res.status(400).json({ error: 'Isian Worker atau No Order tidak valid.' });
   }
   try {
@@ -2770,31 +2969,7 @@ app.patch('/api/shopee_orders/:id/sheet-assignment', requireRole('admin', 'admin
         return { http: 403, error: 'Pesanan ini hanya bisa diedit oleh admin yang menginput.' };
       }
 
-      const current = cleanWorkerValue(order[assignment]);
-      if (current !== cleanWorkerValue(previous) && current !== nextValue) {
-        return { http: 409, error: 'Nilai di web sudah berubah. Muat ulang sebelum menyimpan.' };
-      }
-      if (!hasPrivateWorkerSheets()) {
-        return { http: 503, error: 'Integrasi Google Sheets belum aktif. Perubahan belum disimpan.' };
-      }
-      const date = toWibDateString(order.created_at);
-      if (!date) return { http: 400, error: 'Tanggal pesanan tidak valid untuk sinkronisasi.' };
-      try {
-        const nearbyOrders = adapter.hasSecretKey()
-          ? await adapter.fetchExistingOrders(shiftWibDate(date, -1) || date, shiftWibDate(date, 1) || date)
-          : [order];
-        await writePrivateAssignment(order, nearbyOrders, assignment, nextValue, expectedSheetValue);
-      } catch (sheetErr) {
-        if (sheetErr instanceof SheetValueConflict) {
-          return { http: 409, error: sheetErr.message, sheetValue: sheetErr.currentValue };
-        }
-        if (sheetErr instanceof WorkerSheetConflict) return { http: 409, error: sheetErr.message };
-        console.warn('Two-way sheet write failed:', sheetErr instanceof Error ? sheetErr.message : 'unknown');
-        return { http: 502, error: sheetErr instanceof Error
-          ? sheetErr.message : 'Google Sheets belum dapat menyimpan perubahan.' };
-      }
-
-      // The sheet has confirmed the value. Persist the same assignment in the web database.
+      // 1. Always persist to database (Web -> DB) so admins are never blocked by unmatched spreadsheet rows.
       const patch = { [assignment]: nextValue };
       let dbUpdated = false;
       if (order[assignment] === nextValue) {
@@ -2803,7 +2978,7 @@ app.patch('/api/shopee_orders/:id/sheet-assignment', requireRole('admin', 'admin
         const { error } = await adapter.updateShopeeOrderWorker(id, patch, order);
         if (error) {
           console.warn('Direct DB assignment update failed via secret adapter:', error);
-          return { http: 500, error: 'Sheet sudah tersimpan, tetapi web gagal menyimpan. Coba simpan lagi.' };
+          return { http: 500, error: 'Gagal menyimpan perubahan ke database.' };
         }
         dbUpdated = true;
       } else if (supabase && !serverSupabaseFailed) {
@@ -2826,14 +3001,44 @@ app.patch('/api/shopee_orders/:id/sheet-assignment', requireRole('admin', 'admin
         dbUpdated = true;
       }
       if (!dbUpdated) {
-        return { http: 500, error: 'Sheet sudah tersimpan, tetapi web gagal menyimpan. Coba simpan lagi.' };
+        return { http: 500, error: 'Gagal menyimpan perubahan ke database.' };
       }
 
       lastWorkerChangesAt = Math.max(Date.now(), lastWorkerChangesAt + 1);
       clearServerSupabaseCache('shopee_orders');
       clearServerSupabaseCache('shopee-orders');
 
-      return { http: 200, value: nextValue, syncedToSheet: true };
+      // 2. Best-effort two-way sync to Google Sheets (Web -> Sheet) whenever configured & row matches.
+      let syncedToSheet = false;
+      let sheetNote = '';
+      if (!hasPrivateWorkerSheets()) {
+        sheetNote = 'Tersimpan di web (integrasi spreadsheet belum aktif).';
+      } else {
+        const date = toWibDateString(order.created_at);
+        if (!date) {
+          sheetNote = 'Tersimpan di web (tanggal pesanan belum valid untuk sync sheet).';
+        } else {
+          try {
+            const nearbyOrders = adapter.hasSecretKey()
+              ? await adapter.fetchExistingOrders(shiftWibDate(date, -1) || date, shiftWibDate(date, 1) || date)
+              : [order];
+            if (!lastSheetAssignments && adapter.hasSecretKey()) {
+              lastSheetAssignments = await loadAssignmentSnapshot().catch(() => undefined);
+            }
+            await writePrivateAssignment(order, nearbyOrders, assignment, nextValue, lastSheetAssignments);
+            syncedToSheet = true;
+          } catch (sheetErr) {
+            if (sheetErr instanceof WorkerSheetConflict) {
+              sheetNote = `Tersimpan di web (${sheetErr.message})`;
+            } else {
+              console.warn('Two-way sheet push skipped:', sheetErr instanceof Error ? sheetErr.message : 'unknown');
+              sheetNote = 'Tersimpan di web (spreadsheet belum merespons).';
+            }
+          }
+        }
+      }
+
+      return { http: 200, value: nextValue, syncedToSheet, ...(sheetNote ? { sheetNote } : {}) };
     });
     const { http, ...body } = result;
     return res.status(http).json(body);
