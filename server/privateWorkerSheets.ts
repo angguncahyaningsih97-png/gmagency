@@ -452,6 +452,19 @@ export async function writePrivateAssignment(
   if (!source) throw new Error('Spreadsheet bot belum dikonfigurasi.');
   let matchedTab: ParsedSheetTabResult | undefined;
   let located: ReturnType<typeof findAssignmentRow> | undefined;
+  const checkedMonthly: ParsedSheetTabResult[] = [];
+  const describeMissingRow = () => {
+    const number = cleanWorkerValue(order.work_order).toUpperCase();
+    const target = normalizeTargetLink(order.target_link);
+    const details = checkedMonthly.map(tab => {
+      const cols = detectColumns(tab.headers);
+      const numberMatches = number ? tab.rows.filter(row => cleanWorkerValue(row.cells[cols.noOrderIdx]).toUpperCase() === number).length : 0;
+      const targetMatches = target.canonicalUrl ? tab.rows.filter(row =>
+        compareLinks(normalizeTargetLink(row.cells[cols.linkIdx] || ''), target) === 'EXACT').length : 0;
+      return `${tab.sheetName}: ${tab.rows.length} baris, No Order cocok ${numberMatches}, target cocok ${targetMatches}`;
+    }).join('; ') || 'tab bulanan tidak ditemukan';
+    return new WorkerSheetConflict(`Baris belum cocok. No Order DB: ${number || 'kosong'}. ${details}. Sumber …${source?.id.slice(-6)}.`);
+  };
 
   // Write to the editable monthly sheet. KELOLADATA may be an IMPORTRANGE
   // result or contain #REF!, so it is unsuitable as the write destination.
@@ -460,6 +473,7 @@ export async function writePrivateAssignment(
   const hintNoOrder = field === 'work_order' ? cleanWorkerValue(value).toUpperCase() : undefined;
   if (month) {
     const monthly = await readMonthlySourceTabs(source.id, primaryTabName, [month]);
+    checkedMonthly.push(...monthly);
     for (const tab of monthly) {
       const physicalTab = { ...tab, rows: tab.rows.map(row => ({
         ...row, sourceSheet: tab.sheetName, sourceRow: row.rowNumber,
@@ -487,7 +501,12 @@ export async function writePrivateAssignment(
       err instanceof WorkerSheetConflict &&
       err.message === 'Baris pesanan belum ditemukan di spreadsheet.' &&
       sources().length > 1;
-    if (!canFallbackCrossTab) throw err;
+    if (!canFallbackCrossTab) {
+      if (err instanceof WorkerSheetConflict && err.message === 'Baris pesanan belum ditemukan di spreadsheet.') {
+        throw describeMissingRow();
+      }
+      throw err;
+    }
 
     const allTabs = await readPrivateWorkerSheets();
     for (const candidateTab of allTabs) {
@@ -503,7 +522,7 @@ export async function writePrivateAssignment(
         }
       }
     }
-    if (!located || !source) throw err;
+    if (!located || !source) throw describeMissingRow();
   }
 
   const { rowNumber, cells, cols } = located;
