@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react';
-import { Check, Pencil, X } from 'lucide-react';
+import { Check, LoaderCircle, Pencil, X } from 'lucide-react';
 import { dbSaveSheetAssignment, SheetAssignmentConflict } from '../lib/supabase';
+import { toast } from '../utils/toast';
 
 const workerOptions = ['branden', 'rehhh', 'Rembo|| GM', 'Dana', 'bunga', 'Romo'];
 
@@ -37,15 +38,21 @@ export function SheetAssignmentField({ orderId, field, value, disabled, onSaved 
     try {
       const result = await dbSaveSheetAssignment(orderId, field, draft.trim(), original, expectedSheetValue);
       onSaved(result.value);
-      if (!result.syncedToSheet && result.sheetNote) {
-        setSyncNote(result.sheetNote);
+      if (result.syncedToSheet) {
+        toast.success(`${label} berhasil disimpan di web dan Google Sheets.`);
+      } else {
+        const note = result.sheetNote || 'Tersimpan di web, sinkronisasi Sheet belum dikonfirmasi.';
+        setSyncNote(note);
+        toast.warn(note);
       }
       setDraft(null);
     } catch (err) {
       if (err instanceof SheetAssignmentConflict) {
         setConflictingValue(err.sheetValue);
       } else {
-        setError(err instanceof Error ? err.message : 'Gagal menyimpan perubahan.');
+        const message = err instanceof Error ? err.message : 'Gagal menyimpan perubahan.';
+        setError(message);
+        toast.error(message);
       }
     } finally {
       setSaving(false);
@@ -54,7 +61,7 @@ export function SheetAssignmentField({ orderId, field, value, disabled, onSaved 
 
   if (draft !== null && editable) {
     return (
-      <form onSubmit={event => void save(event)} className="space-y-1 text-left">
+      <form onSubmit={event => void save(event)} aria-busy={saving} className="space-y-1 text-left">
         <div className="flex items-center gap-1">
           {isNumber ? (
             <input autoFocus aria-label={label} value={draft} onChange={e => { setDraft(e.target.value); setConflictingValue(null); }}
@@ -71,12 +78,13 @@ export function SheetAssignmentField({ orderId, field, value, disabled, onSaved 
             </>
           )}
           <button aria-label={`Simpan ${label}`} type="submit" disabled={saving || !canSave} className="p-1 text-emerald-700 disabled:opacity-50 cursor-pointer">
-            <Check className="h-3.5 w-3.5"/>
+            {saving ? <LoaderCircle className="h-3.5 w-3.5 animate-spin"/> : <Check className="h-3.5 w-3.5"/>}
           </button>
           <button aria-label="Batal" type="button" disabled={saving} onClick={() => setDraft(null)} className="p-1 text-slate-500 cursor-pointer">
             <X className="h-3.5 w-3.5"/>
           </button>
         </div>
+        {saving && <p role="status" className="text-[10px] text-slate-500">Menyimpan ke Sheet…</p>}
         {error && <p role="alert" className="max-w-40 whitespace-normal text-[10px] text-red-700">{error}</p>}
         {conflictingValue !== null && (
           <div role="alert" className="max-w-48 space-y-1 text-[10px] text-amber-800">
