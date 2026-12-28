@@ -125,6 +125,25 @@ async function readMonthlySourceTabs(id: string, tabName: string, monthNumbers?:
 }
 
 async function fetchWorkerSource(id: string, tabName: string): Promise<ParsedSheetTabResult> {
+  // Monthly tabs and KELOLADATA can lag behind the editable Database tab.
+  // Prefer the master when it exists so reads and writes use the same rows.
+  const token = await getToken();
+  const metadata = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${id}?fields=sheets(properties(title))`, {
+    headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(12000),
+  });
+  if (!metadata.ok) throw new Error(`Daftar tab ${tabName} gagal dibaca (HTTP ${metadata.status}).`);
+  const titles: string[] = ((await metadata.json()).sheets || []).map((sheet: any) => sheet.properties?.title).filter(Boolean);
+  const database = titles.find(title => title.trim().toLowerCase() === 'database');
+  if (database) {
+    const master = await fetchSinglePrivateSheet(id, tabName, database);
+    const cols = detectColumns(master.headers);
+    if (cols.workerIdx < 0 || cols.noOrderIdx < 0 || cols.linkIdx < 0) {
+      throw new Error(`Kolom No Order, Worker, atau Target pada ${database} tidak tersedia.`);
+    }
+    return { ...master, rows: master.rows.map(row => ({
+      ...row, sourceSheet: database, sourceRow: row.rowNumber,
+    })) };
+  }
   const aggregate = await fetchSinglePrivateSheet(id, tabName);
   const cols = detectColumns(aggregate.headers);
   const broken = aggregate.rows.some(({ cells }) => cells.slice(0, 3).some(cell => /^#REF!/.test(cell.trim()))) &&
@@ -466,12 +485,21 @@ export async function writePrivateAssignment(
     return new WorkerSheetConflict(`Baris belum cocok. No Order DB: ${number || 'kosong'}. ${details}. Sumber …${source?.id.slice(-6)}.`);
   };
 
-  // Write to the editable monthly sheet. KELOLADATA may be an IMPORTRANGE
-  // result or contain #REF!, so it is unsuitable as the write destination.
+  // Resolve the editable master before trying legacy monthly tabs.
+  const [primaryTab] = await readPrivateWorkerSheets(order.order_type);
+  if (primaryTab) {
+    try {
+      located = findAssignmentRow(primaryTab, order, orders, { hintNoOrder: field === 'work_order' ? cleanWorkerValue(value).toUpperCase() : undefined });
+      matchedTab = primaryTab;
+    } catch (err) {
+      if (!(err instanceof WorkerSheetConflict) ||
+          err.message !== 'Baris pesanan belum ditemukan di spreadsheet.') throw err;
+    }
+  }
   const date = toWibDateString(order.created_at);
   const month = date ? Number(date.slice(5, 7)) : 0;
   const hintNoOrder = field === 'work_order' ? cleanWorkerValue(value).toUpperCase() : undefined;
-  if (month) {
+  if (!located && month) {
     const monthly = await readMonthlySourceTabs(source.id, primaryTabName, [month]);
     checkedMonthly.push(...monthly);
     for (const tab of monthly) {
@@ -489,7 +517,6 @@ export async function writePrivateAssignment(
     }
   }
   if (!located || !matchedTab) {
-    const [primaryTab] = await readPrivateWorkerSheets(order.order_type);
     matchedTab = primaryTab;
   }
   if (!matchedTab || !source) throw new Error('Spreadsheet bot belum dikonfigurasi.');
