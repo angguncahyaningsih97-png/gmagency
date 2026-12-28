@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { readPrivateWorkerSheets, SheetValueConflict, WorkerSheetConflict, writePrivateAssignment } from '../server/privateWorkerSheets';
+import { findAssignmentRow, readPrivateWorkerSheets, SheetValueConflict, WorkerSheetConflict, writePrivateAssignment } from '../server/privateWorkerSheets';
 import type { ExistingOrderRecord } from '../server/reportSosmedImport';
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -105,4 +105,12 @@ test('uses the physical monthly row when KELOLADATA contains a broken reference'
     await writePrivateAssignment(order, [order], 'worker_id', 'Romo');
     assert.ok(calls.some(call => call.method === 'PUT' && call.url.includes("'Desember'!G2")));
   } finally { globalThis.fetch = original; }
+});
+
+test('matches a unique order number with corroborating details despite a date discrepancy', () => {
+  const tab = { tabName: 'REPORT ALL SOSMED', headers, rows: [{ rowNumber: 459, cells: [...row] }] };
+  tab.rows[0].cells[0] = '2026-12-25';
+  assert.equal(findAssignmentRow(tab, order, [order]).rowNumber, 459);
+  const duplicate = { ...tab, rows: [...tab.rows, { rowNumber: 460, cells: [...tab.rows[0].cells] }] };
+  assert.throws(() => findAssignmentRow(duplicate, order, [order]), WorkerSheetConflict);
 });

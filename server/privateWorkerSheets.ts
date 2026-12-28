@@ -107,7 +107,7 @@ async function fetchSinglePrivateSheet(id: string, tabName: string, explicitShee
   return { tabName, sheetName, headers, rows: rows.map((row, i) => ({ rowNumber: i + 2, cells: cells(row) })) };
 }
 
-async function readMonthlySourceTabs(id: string, tabName: string): Promise<ParsedSheetTabResult[]> {
+async function readMonthlySourceTabs(id: string, tabName: string, monthNumbers?: number[]): Promise<ParsedSheetTabResult[]> {
   const token = await getToken();
   const response = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${id}?fields=sheets(properties(title))`,
@@ -116,7 +116,8 @@ async function readMonthlySourceTabs(id: string, tabName: string): Promise<Parse
   if (!response.ok) throw new Error(`Daftar tab ${tabName} gagal dibaca (HTTP ${response.status}).`);
   const data = await response.json();
   const titles: string[] = (data.sheets || []).map((sheet: any) => sheet.properties?.title).filter(Boolean);
-  const monthly = monthTabs.flatMap(names => {
+  const monthly = monthTabs.flatMap((names, index) => {
+    if (monthNumbers && !monthNumbers.includes(index + 1)) return [];
     const title = titles.find(t => names.some(name => name.toLowerCase() === t.toLowerCase()));
     return title ? [title] : [];
   });
@@ -215,6 +216,22 @@ export function findAssignmentRow(
   const buyer = normalizeName(order.buyer_name);
   const currentNo = cleanWorkerValue(order.work_order).toUpperCase();
   const hintNo = cleanWorkerValue(options?.hintNoOrder).toUpperCase();
+
+  // A unique order number plus independent matching details survives changes to
+  // the displayed date or quantity. Never select an ambiguous order number.
+  if (currentNo && !orders.some(other => other.id !== order.id && other.created_by !== '__DELETED__' &&
+      cleanWorkerValue(other.work_order).toUpperCase() === currentNo)) {
+    const numbered = tab.rows.filter(({ cells }) =>
+      cleanWorkerValue(cells[cols.noOrderIdx]).toUpperCase() === currentNo);
+    if (numbered.length === 1) {
+      const row = numbered[0];
+      const sameTarget = Boolean(target && compareLinks(normalizeTargetLink(row.cells[cols.linkIdx] || ''), targetInfo) === 'EXACT');
+      const sameStore = Boolean(store && normalizeName(row.cells[cols.storeIdx]) === store);
+      const sameBuyer = Boolean(buyer && isBuyerCompatible(row.cells[cols.buyerIdx], order.buyer_name) !== 'NONE');
+      if ((sameTarget && (sameStore || sameBuyer)) || (sameStore && sameBuyer &&
+          readSheetQuantity(row.cells[cols.qtyIdx]) === Number(order.quantity))) return { ...row, cols };
+    }
+  }
 
   const matchingDetails = tab.rows.filter(({ cells }) =>
     date && parseFlexibleWibDate(cells[cols.dateIdx]).wibDate === date &&
@@ -431,15 +448,40 @@ export async function writePrivateAssignment(
   expectedSheetValue?: string,
 ) {
   const primaryTabName = sourceTab(order.order_type);
-  const [primaryTab] = await readPrivateWorkerSheets(order.order_type);
-  let matchedTab = primaryTab;
   let source = sources().find(({ tabName }) => tabName === primaryTabName);
+  if (!source) throw new Error('Spreadsheet bot belum dikonfigurasi.');
+  let matchedTab: ParsedSheetTabResult | undefined;
+  let located: ReturnType<typeof findAssignmentRow> | undefined;
+
+  // Write to the editable monthly sheet. KELOLADATA may be an IMPORTRANGE
+  // result or contain #REF!, so it is unsuitable as the write destination.
+  const date = toWibDateString(order.created_at);
+  const month = date ? Number(date.slice(5, 7)) : 0;
+  const hintNoOrder = field === 'work_order' ? cleanWorkerValue(value).toUpperCase() : undefined;
+  if (month) {
+    const monthly = await readMonthlySourceTabs(source.id, primaryTabName, [month]);
+    for (const tab of monthly) {
+      const physicalTab = { ...tab, rows: tab.rows.map(row => ({
+        ...row, sourceSheet: tab.sheetName, sourceRow: row.rowNumber,
+      })) };
+      try {
+        located = findAssignmentRow(physicalTab, order, orders, { hintNoOrder });
+        matchedTab = physicalTab;
+        break;
+      } catch (err) {
+        if (!(err instanceof WorkerSheetConflict) ||
+            err.message !== 'Baris pesanan belum ditemukan di spreadsheet.') throw err;
+      }
+    }
+  }
+  if (!located || !matchedTab) {
+    const [primaryTab] = await readPrivateWorkerSheets(order.order_type);
+    matchedTab = primaryTab;
+  }
   if (!matchedTab || !source) throw new Error('Spreadsheet bot belum dikonfigurasi.');
 
-  const hintNoOrder = field === 'work_order' ? cleanWorkerValue(value).toUpperCase() : undefined;
-  let located: ReturnType<typeof findAssignmentRow> | undefined;
   try {
-    located = findAssignmentRow(matchedTab, order, orders, { hintNoOrder });
+    if (!located) located = findAssignmentRow(matchedTab, order, orders, { hintNoOrder });
   } catch (err) {
     const canFallbackCrossTab =
       err instanceof WorkerSheetConflict &&
