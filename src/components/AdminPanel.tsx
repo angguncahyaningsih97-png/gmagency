@@ -55,6 +55,7 @@ interface AdminPanelProps {
   isAuthenticated: boolean;
   adminUser?: AuthUser | null;
   viewAsSlot?: string | null;
+  canAccessPhoneFarmServer?: boolean;
 }
 
 const getSlotIndicatorName = (slot: string): string => {
@@ -277,9 +278,9 @@ const Pagination: React.FC<PaginationProps> = ({ currentPage, totalPages, onPage
   );
 };
 
-export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated, adminUser, viewAsSlot }: AdminPanelProps) {
+export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated, adminUser, viewAsSlot, canAccessPhoneFarmServer = false }: AdminPanelProps) {
   const t = TRANSLATIONS[currentLang];
-  const canAccessPhoneFarm = isSuperAdminSsoAuthorized(adminUser, viewAsSlot);
+  const canAccessPhoneFarm = isSuperAdminSsoAuthorized(adminUser, viewAsSlot, canAccessPhoneFarmServer);
 
   // Component States
   const [products, setProducts] = useState<Product[]>([]);
@@ -530,7 +531,7 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated,
     };
     const onNavigatePhoneFarm = () => {
       if (!canAccessPhoneFarm) {
-        toast.error('Akses khusus Super Admin SSO');
+        toast.error('Akses ditolak — khusus Super Admin');
         navigateOperational('shopee_orders');
         return;
       }
@@ -1321,7 +1322,7 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated,
         } else {
           window.history.replaceState(null, '', '/superadmin');
           setActiveTab('shopee_orders');
-          toast.error('Akses khusus Super Admin SSO');
+          toast.error('Akses ditolak — khusus Super Admin');
         }
       } else if (pathname === '/superadmin/settings' || pathname === '/superadmin/settings/') {
         setActiveTab('settings');

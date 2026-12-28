@@ -18,7 +18,7 @@ import { Product, Language, Order } from './types';
 import { dbGetProducts, isSupabaseConfigured, dbIsSupabaseConnected, supabase } from './lib/supabase';
 import { TRANSLATIONS } from './lib/translations';
 import { initGlobalAutoSync } from './utils/autoSyncManager';
-import { getViewAsShpSlot, setViewAsShpSlot, updateStoredAccessToken, requestWithCurrentSession, isSuperAdminSsoAuthorized, type AuthUser } from './lib/auth';
+import { getViewAsShpSlot, setViewAsShpSlot, updateStoredAccessToken, requestWithCurrentSession, requestWithSessionFallback, isSuperAdminSsoAuthorized, type AuthUser } from './lib/auth';
 import { ADMIN_LOGIN_PATH, SUPER_ADMIN_PATH, getAdminPortalPath, getShopeeAdminRoute, isAdminPortalPath, isPhoneFarmPath } from './utils/adminRoutes';
 import { toast } from './utils/toast';
 import { Phone, MapPin, Mail, ShieldCheck, Heart, AlertCircle, Shield, Award, UserCheck, ArrowRight, Zap } from 'lucide-react';
@@ -43,6 +43,7 @@ export default function App() {
     return path === '/' || path === '/home' ? 'home' : 'not-found';
   });
   const [adminUser, setAdminUser] = useState<AuthUser | null | undefined>(undefined);
+  const [canAccessPhoneFarm, setCanAccessPhoneFarm] = useState<boolean | undefined>(undefined);
   const [viewAsShpSlot, setViewAsShpSlotState] = useState(getViewAsShpSlot);
   const [isAdminSidebarOpen, setIsAdminSidebarOpen] = useState(false);
   const shopeeAdminRoute = getShopeeAdminRoute(adminUser);
@@ -58,16 +59,31 @@ export default function App() {
       // Run after Supabase releases its auth event lock.
       timer = setTimeout(async () => {
         let user: AuthUser | null = null;
+        let consoleAllowed = false;
         try {
           const response = await requestWithCurrentSession('/api/auth/me', { cache: 'no-store' });
           if (response.ok) {
             const result = await response.json();
-            if (result.valid) user = result.user;
+            if (result.valid) {
+              user = result.user;
+              try {
+                const ssoRes = await requestWithSessionFallback('/api/sso/status', { cache: 'no-store' });
+                if (ssoRes.ok) {
+                  const ssoData = await ssoRes.json();
+                  consoleAllowed = ssoData?.canAccessConsole === true;
+                }
+              } catch {
+                consoleAllowed = false;
+              }
+            }
           }
         } catch {
           // The portal stays closed when a session cannot be verified.
         }
-        if (revision === authRevision) setAdminUser(user);
+        if (revision === authRevision) {
+          setAdminUser(user);
+          setCanAccessPhoneFarm(consoleAllowed);
+        }
       }, 0);
     };
 
@@ -79,6 +95,7 @@ export default function App() {
         authRevision++;
         clearTimeout(timer);
         setAdminUser(null);
+        setCanAccessPhoneFarm(false);
         setViewAsShpSlotState(null);
       }
     });
@@ -209,11 +226,11 @@ export default function App() {
         window.history.replaceState(null, '', path);
       }
 
-      if (isPhoneFarmPath(path) && adminUser !== undefined && !isSuperAdminSsoAuthorized(adminUser, previewSlot)) {
+      if (isPhoneFarmPath(path) && adminUser !== undefined && canAccessPhoneFarm !== undefined && !isSuperAdminSsoAuthorized(adminUser, previewSlot, canAccessPhoneFarm)) {
         const now = Date.now();
         if (now - lastDeniedPhoneFarmRef.current > 1500) {
           lastDeniedPhoneFarmRef.current = now;
-          toast.error('Akses khusus Super Admin SSO');
+          toast.error('Akses ditolak — khusus Super Admin');
         }
         const safeTarget = previewSlot ? SUPER_ADMIN_PATH : getAdminPortalPath('/superadmin', adminUser);
         window.history.replaceState(null, '', safeTarget);
@@ -233,7 +250,7 @@ export default function App() {
     handleLocationChange();
     window.addEventListener('popstate', handleLocationChange);
     return () => window.removeEventListener('popstate', handleLocationChange);
-  }, [adminUser, previewSlot]);
+  }, [adminUser, previewSlot, canAccessPhoneFarm]);
 
   // Fetch products catalogue
   const loadProducts = async () => {
@@ -306,6 +323,7 @@ export default function App() {
         currentView={currentView}
         adminUser={adminUser}
         viewAsSlot={previewSlot}
+        canAccessPhoneFarm={canAccessPhoneFarm === true && !previewSlot}
         onViewChange={handleViewChange}
         supabaseConnected={dbIsSupabaseConnected()}
         theme={theme}
@@ -624,6 +642,7 @@ export default function App() {
                 isAuthenticated={adminUser?.role === 'admin'}
                 adminUser={adminUser}
                 viewAsSlot={previewSlot}
+                canAccessPhoneFarmServer={canAccessPhoneFarm === true && !previewSlot}
                 onInstallApp={handleInstallApp}
               />
             )}

@@ -223,22 +223,26 @@ export async function resolveRegisteredSupabaseRole(user: {
   };
 }
 
-export async function lookupUserRoleIdentity(username: string): Promise<{
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function lookupUserRoleIdentity(identifier: string): Promise<{
   userId?: string;
   email?: string;
   displayName?: string;
   role?: string;
 } | null> {
   if (!supabaseAuthClient) return null;
-  const normalized = username.trim().toLowerCase();
+  const normalized = identifier.trim().toLowerCase();
   if (!normalized) return null;
   try {
     const query = supabaseAuthClient
       .from('user_roles')
       .select('user_id,email,display_name,role');
-    const { data, error } = normalized.includes('@')
-      ? await query.eq('email', normalized).maybeSingle()
-      : await query.eq('username', normalized).maybeSingle();
+    const { data, error } = UUID_RE.test(normalized)
+      ? await query.eq('user_id', normalized).maybeSingle()
+      : normalized.includes('@')
+        ? await query.eq('email', normalized).maybeSingle()
+        : await query.eq('username', normalized).maybeSingle();
     if (error || !data) return null;
     return {
       userId: data.user_id || undefined,

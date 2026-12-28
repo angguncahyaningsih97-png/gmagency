@@ -10,7 +10,7 @@ import { Language } from '../types';
 import { TRANSLATIONS } from '../lib/translations';
 import { RefreshCw, LogOut, Sun, Moon, Menu, X, Wallet, Package, User, TrendingUp, ShoppingBag, Star, MapPin, QrCode, Download, ExternalLink, Instagram, Image as ImageIcon, Scissors, Loader2, Smartphone } from 'lucide-react';
 
-import { requestWithSessionFallback, setViewAsShpSlot, isSuperAdminSsoAuthorized, type AuthUser } from '../lib/auth';
+import { requestWithSessionFallback, requestPhoneFarmSsoUrl, setViewAsShpSlot, isSuperAdminSsoAuthorized, type AuthUser } from '../lib/auth';
 import { toast } from '../utils/toast';
 
 interface NavbarProps {
@@ -19,6 +19,7 @@ interface NavbarProps {
   currentView: 'home' | 'admin' | 'not-found';
   adminUser: AuthUser | null | undefined;
   viewAsSlot: string | null;
+  canAccessPhoneFarm?: boolean;
   onViewChange: (view: 'home' | 'admin') => void;
   supabaseConnected: boolean;
   theme?: 'light' | 'dark';
@@ -33,6 +34,7 @@ export default function Navbar({
   currentView,
   adminUser,
   viewAsSlot,
+  canAccessPhoneFarm: serverCanAccessPhoneFarm = false,
   onViewChange,
   supabaseConnected,
   theme = 'dark',
@@ -60,6 +62,7 @@ export default function Navbar({
   });
   const [activeShpTab, setActiveShpTab] = useState<'shopee' | 'maps' | 'report_maps'>('shopee');
   const [isOpeningClipper, setIsOpeningClipper] = useState(false);
+  const [isOpeningPhoneFarm, setIsOpeningPhoneFarm] = useState(false);
 
   type LandingNavId = 'home' | 'service' | 'reviews' | 'about';
   const [activeLandingNav, setActiveLandingNav] = useState<LandingNavId>('home');
@@ -71,7 +74,7 @@ export default function Navbar({
   const isSuperAdminOnly = Boolean(isAdminAuth && !isShpAuth && !viewAsSlot);
   const isAdminShpSession = Boolean((!isAdminAuth && isShpAuth) || (isAdminAuth && viewAsSlot));
   const canShowAdminSidebar = Boolean(currentView === 'admin' && (isSuperAdminOnly || isAdminShpSession));
-  const canAccessPhoneFarm = isSuperAdminSsoAuthorized(adminUser, viewAsSlot);
+  const canAccessPhoneFarm = isSuperAdminSsoAuthorized(adminUser, viewAsSlot, serverCanAccessPhoneFarm);
 
   const getAdminDisplayName = (): string => {
     if (isSuperAdminOnly) {
@@ -257,6 +260,33 @@ export default function Navbar({
     }
   };
 
+  const handleOpenPhoneFarmConsole = async () => {
+    if (isOpeningPhoneFarm) return;
+    if (!canAccessPhoneFarm) {
+      toast.error('Akses ditolak — khusus Super Admin');
+      return;
+    }
+
+    setIsOpeningPhoneFarm(true);
+    try {
+      const result = await requestPhoneFarmSsoUrl();
+      if (!result.ok || !result.redirectUrl) {
+        toast.error(result.error || 'Akses ditolak — khusus Super Admin');
+        return;
+      }
+
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setSidebarOpen(false);
+      }
+      const opened = window.open(result.redirectUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        toast.error('Popup tab baru diblokir browser. Izinkan popup untuk membuka Phone Farm Console.');
+      }
+    } finally {
+      setIsOpeningPhoneFarm(false);
+    }
+  };
+
   interface SidebarMenuItem {
     id: string;
     label: string;
@@ -346,11 +376,12 @@ export default function Navbar({
             items: [
               {
                 id: 'menu-item-phone-farm-console',
-                label: 'Phone Farm Console',
+                label: isOpeningPhoneFarm ? 'Membuka Console...' : 'Phone Farm Console',
                 badge: 'GM AGENCY',
-                icon: Smartphone,
+                icon: isOpeningPhoneFarm ? Loader2 : Smartphone,
                 isActive: activeAdminSection.tab === 'phone_farm',
-                onClick: () => navigateSidebar('admin-navigate-phone-farm', '/superadmin/phone-farm')
+                disabled: isOpeningPhoneFarm,
+                onClick: () => { void handleOpenPhoneFarmConsole(); }
               }
             ]
           }

@@ -3,24 +3,26 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowLeft,
   Download,
   ExternalLink,
   Info,
+  Loader2,
   Monitor,
   ShieldCheck,
   Smartphone,
   Terminal,
   Usb,
 } from 'lucide-react';
+import { requestPhoneFarmSsoUrl } from '../lib/auth';
+import { toast } from '../utils/toast';
 
 interface PhoneFarmConsoleViewProps {
   onBackToDashboard: () => void;
 }
 
-const CONSOLE_WEB_URL = 'https://console.gmsolution.store';
 const CONSOLE_LOCAL_URL = 'http://127.0.0.1:47831';
 const CONSOLE_ZIP_URL = 'https://github.com/ItzMeFah/gm-agency-console/archive/refs/heads/main.zip';
 const SCRCPY_ZIP_URL = 'https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-win64-v3.3.4.zip';
@@ -29,6 +31,26 @@ const ADB_PLATFORM_TOOLS_URL = 'https://dl.google.com/android/repository/platfor
 export const PhoneFarmConsoleView: React.FC<PhoneFarmConsoleViewProps> = ({
   onBackToDashboard,
 }) => {
+  const [isOpeningConsole, setIsOpeningConsole] = useState(false);
+
+  const handleOpenWebConsole = async () => {
+    if (isOpeningConsole) return;
+    setIsOpeningConsole(true);
+    try {
+      const result = await requestPhoneFarmSsoUrl();
+      if (!result.ok || !result.redirectUrl) {
+        toast.error(result.error || 'Akses ditolak — khusus Super Admin');
+        return;
+      }
+      const opened = window.open(result.redirectUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        toast.error('Popup tab baru diblokir browser. Izinkan popup untuk membuka Phone Farm Console.');
+      }
+    } finally {
+      setIsOpeningConsole(false);
+    }
+  };
+
   const steps = [
     {
       num: '1',
@@ -126,17 +148,21 @@ export const PhoneFarmConsoleView: React.FC<PhoneFarmConsoleViewProps> = ({
 
           {/* Primary Console Launch Actions */}
           <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-            <a
-              href={CONSOLE_WEB_URL}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              disabled={isOpeningConsole}
+              onClick={() => { void handleOpenWebConsole(); }}
               id="btn-open-phone-farm-web"
-              className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-white px-5 py-3 text-sm font-extrabold text-[#10243e] shadow-sm transition-colors hover:bg-slate-100 active:scale-[0.99] sm:w-auto"
+              className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-white px-5 py-3 text-sm font-extrabold text-[#10243e] shadow-sm transition-colors hover:bg-slate-100 active:scale-[0.99] disabled:opacity-70 disabled:cursor-wait cursor-pointer sm:w-auto"
             >
-              <Monitor className="h-4 w-4 shrink-0" />
-              <span>Buka Console Web</span>
+              {isOpeningConsole ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+              ) : (
+                <Monitor className="h-4 w-4 shrink-0" />
+              )}
+              <span>{isOpeningConsole ? 'Membuka Console...' : 'Buka Console Web'}</span>
               <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-75" />
-            </a>
+            </button>
 
             <a
               href={CONSOLE_LOCAL_URL}

@@ -28,6 +28,7 @@ import { INITIAL_TESTIMONIALS } from './src/data/initialTestimonials';
 import { Order, Product, PaymentStatus, MapsReview, ShopeeOrder, TestimonialItem } from './src/types';
 import { createClient } from '@supabase/supabase-js';
 import { loginHandler, meHandler, requireAuth, requireRole, saveAuthOverride, getSlotIndicatorName, lookupUserRoleIdentity, AuthenticatedRequest } from './server/auth';
+import { isExactSuperAdminRole, resolveConsoleOrigin, signConsoleSsoJwt, verifyConsoleSsoJwt } from './server/sso';
 import { AssignmentField, changedAssignments, getPrivateWorkerSheetConfig, hasPrivateWorkerSheets, loadAssignmentSnapshot, readPrivateWorkerSheets, readPrivateWorkerSheetsResilient, saveAssignmentSnapshot, snapshotAssignments, WorkerSheetConflict, writePrivateAssignment } from './server/privateWorkerSheets';
 import {
   createSupabaseImportAdapter,
@@ -271,15 +272,18 @@ app.use(express.static(path.join(process.cwd(), 'public')));
 
 // Security headers & safe CORS middleware
 app.use('/api', (req, res, next) => {
-  const origin = req.headers.origin;
-  if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-  } else {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  const isStrictSsoVerify = req.path === '/sso/verify';
+  if (!isStrictSsoVerify) {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
@@ -289,7 +293,7 @@ app.use('/api', (req, res, next) => {
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 
-  if (req.method === 'OPTIONS') {
+  if (req.method === 'OPTIONS' && !isStrictSsoVerify) {
     return res.sendStatus(200);
   }
   next();
@@ -430,6 +434,117 @@ app.post('/api/sso/clipper-ticket', requireRole('admin', 'adminshp'), async (req
 
   return res.json({
     redirectUrl: `${baseUrl}/#sso=${payloadB64}.${signature}`,
+  });
+});
+
+// --- PHONE FARM CONSOLE SSO ENDPOINTS (STRICT SUPER ADMIN ONLY) ---
+async function resolveAuthoritativeUserIdentity(user: NonNullable<AuthenticatedRequest['user']>) {
+  const identifier = user.userId || user.email || user.username;
+  const profileLookup = identifier ? await lookupUserRoleIdentity(identifier) : null;
+  const fallbackLookup = (!profileLookup && (user.email || user.username))
+    ? await lookupUserRoleIdentity(user.email || user.username)
+    : null;
+  const dbRecord = profileLookup || fallbackLookup;
+
+  const effectiveRole = String(dbRecord?.role ?? user.role ?? '').trim().toLowerCase();
+  const email = (dbRecord?.email || user.email || '').toLowerCase().trim();
+  const name = (dbRecord?.displayName || user.name || user.username || '').trim();
+  const sub = String(dbRecord?.userId || user.userId || user.username || '');
+
+  return { sub, email, name, role: effectiveRole };
+}
+
+app.get('/api/sso/status', requireAuth, async (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  if (!req.user) {
+    return res.status(401).json({ canAccessConsole: false });
+  }
+  const identity = await resolveAuthoritativeUserIdentity(req.user);
+  const canAccessConsole = isExactSuperAdminRole(identity.role);
+  return res.json({ canAccessConsole });
+});
+
+app.post('/api/sso/issue', requireAuth, async (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ error: 'Akses ditolak — khusus Super Admin' });
+  }
+
+  const identity = await resolveAuthoritativeUserIdentity(user);
+  if (!isExactSuperAdminRole(identity.role)) {
+    return res.status(403).json({ error: 'Akses ditolak — khusus Super Admin' });
+  }
+
+  const ssoSecret = process.env.SSO_SHARED_SECRET?.trim();
+  if (!ssoSecret) {
+    return res.status(503).json({
+      error: 'Konfigurasi SSO_SHARED_SECRET belum diisi di server.',
+    });
+  }
+
+  const consoleOrigin = resolveConsoleOrigin();
+  if (!consoleOrigin) {
+    return res.status(500).json({
+      error: 'Konfigurasi SSO_CONSOLE_ORIGIN pada server tidak valid.',
+    });
+  }
+
+  const { token } = signConsoleSsoJwt(identity, ssoSecret);
+  return res.json({
+    redirectUrl: `${consoleOrigin}#sso_token=${token}`,
+  });
+});
+
+function applyStrictConsoleCors(req: express.Request, res: express.Response): boolean {
+  const consoleOrigin = resolveConsoleOrigin();
+  if (!consoleOrigin) {
+    res.status(500).json({ valid: false, error: 'Akses khusus Super Admin' });
+    return false;
+  }
+  res.setHeader('Access-Control-Allow-Origin', consoleOrigin);
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Vary', 'Origin');
+
+  const requestOrigin = req.headers.origin;
+  if (typeof requestOrigin === 'string' && requestOrigin.trim() && requestOrigin.trim() !== consoleOrigin) {
+    res.status(403).json({ valid: false, error: 'Akses khusus Super Admin' });
+    return false;
+  }
+  return true;
+}
+
+app.options('/api/sso/verify', (req, res) => {
+  if (!applyStrictConsoleCors(req, res)) return;
+  return res.sendStatus(204);
+});
+
+app.post('/api/sso/verify', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  if (!applyStrictConsoleCors(req, res)) return;
+
+  const ssoSecret = process.env.SSO_SHARED_SECRET?.trim();
+  if (!ssoSecret) {
+    return res.status(503).json({ valid: false, error: 'Akses khusus Super Admin' });
+  }
+
+  const result = verifyConsoleSsoJwt(req.body?.token, ssoSecret);
+  if (!result.valid) {
+    return res.status(result.status).json({
+      valid: false,
+      error: result.error || 'Akses khusus Super Admin',
+    });
+  }
+
+  return res.status(200).json({
+    valid: true,
+    role: result.role,
+    user: result.user,
   });
 });
 
