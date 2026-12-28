@@ -2,6 +2,7 @@ import type { AuthUser } from '../lib/auth';
 
 export const ADMIN_LOGIN_PATH = '/login/admin';
 export const SUPER_ADMIN_PATH = '/superadmin';
+export const PHONE_FARM_PATH = '/superadmin/phone-farm';
 
 const shopeeRoutes = [
   { path: '/adminera', slot: 'adminshp1', aliases: ['adminera', 'era'] },
@@ -12,11 +13,16 @@ const shopeeRoutes = [
 
 const normalizePath = (path: string) => path.replace(/\/+$/, '') || '/';
 
+export function isPhoneFarmPath(pathname: string): boolean {
+  const path = normalizePath(pathname);
+  return path === '/phone-farm' || path === '/admin/phone-farm' || path === PHONE_FARM_PATH;
+}
+
 export function isAdminPortalPath(pathname: string) {
   const path = normalizePath(pathname);
   return path === ADMIN_LOGIN_PATH || path === '/admin' || path.startsWith('/admin/')
     || path === SUPER_ADMIN_PATH || path.startsWith(SUPER_ADMIN_PATH + '/')
-    || path === '/adminali' || shopeeRoutes.some(route => route.path === path);
+    || path === '/adminali' || isPhoneFarmPath(path) || shopeeRoutes.some(route => route.path === path);
 }
 
 export function getShopeeAdminRoute(user: AuthUser | null | undefined) {
@@ -31,6 +37,7 @@ export function getAdminPortalPath(pathname: string, user: AuthUser | null | und
   if (path === '/admin') return ADMIN_LOGIN_PATH;
   if (user === undefined) return path;
   if (user?.role === 'admin') {
+    if (path === '/phone-farm') return PHONE_FARM_PATH;
     if (path.startsWith(SUPER_ADMIN_PATH + '/')) return path;
     if (path.startsWith('/admin/')) return SUPER_ADMIN_PATH + path.slice('/admin'.length);
     return SUPER_ADMIN_PATH;

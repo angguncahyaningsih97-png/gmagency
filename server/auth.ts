@@ -99,6 +99,8 @@ const supabaseAuthClient = (rawSupabaseUrl && rawSupabaseKey) ? createClient(san
 }) : null;
 
 export interface AuthPayload {
+  userId?: string;
+  email?: string;
   username: string;
   role: 'admin' | 'adminshp' | 'finance' | 'worker';
   name: string;
@@ -124,7 +126,7 @@ export interface AuthenticatedRequest extends Request {
   user?: AuthPayload;
 }
 
-export function resolveAuthPayloadFromSupabaseUser(supaUser: { email?: string | null; user_metadata?: any }, fallbackEmail = ''): AuthPayload {
+export function resolveAuthPayloadFromSupabaseUser(supaUser: { id?: string; email?: string | null; user_metadata?: any }, fallbackEmail = ''): AuthPayload {
   const email = (supaUser?.email || fallbackEmail || '').toLowerCase().trim();
   const meta = (supaUser?.user_metadata || {}) as any;
 
@@ -181,6 +183,8 @@ export function resolveAuthPayloadFromSupabaseUser(supaUser: { email?: string | 
     : (matchedSlot ? getSlotIndicatorName(matchedSlot) : getSlotIndicatorName(email));
 
   return {
+    userId: supaUser?.id || undefined,
+    email: email || undefined,
     username: matchedUsername,
     role: matchedRole,
     name: matchedName,
@@ -209,12 +213,42 @@ export async function resolveRegisteredSupabaseRole(user: {
   const username = data.username || user.email?.split('@')[0] || 'user';
   const slot = role === 'admin' ? undefined : data.slot || undefined;
   return {
+    userId: user.id,
+    email: user.email?.toLowerCase().trim() || undefined,
     username,
     role,
     name: data.display_name || username,
     slot,
     inputer: role === 'admin' ? 'owner' : getSlotIndicatorName(slot || username),
   };
+}
+
+export async function lookupUserRoleIdentity(username: string): Promise<{
+  userId?: string;
+  email?: string;
+  displayName?: string;
+  role?: string;
+} | null> {
+  if (!supabaseAuthClient) return null;
+  const normalized = username.trim().toLowerCase();
+  if (!normalized) return null;
+  try {
+    const query = supabaseAuthClient
+      .from('user_roles')
+      .select('user_id,email,display_name,role');
+    const { data, error } = normalized.includes('@')
+      ? await query.eq('email', normalized).maybeSingle()
+      : await query.eq('username', normalized).maybeSingle();
+    if (error || !data) return null;
+    return {
+      userId: data.user_id || undefined,
+      email: typeof data.email === 'string' && data.email.trim() ? data.email.toLowerCase().trim() : undefined,
+      displayName: typeof data.display_name === 'string' && data.display_name.trim() ? data.display_name.trim() : undefined,
+      role: typeof data.role === 'string' ? data.role : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 const JWT_SECRET = process.env.JWT_SECRET || 'gm-agency-jwt-secure-auth-secret-key-2026';
@@ -560,6 +594,7 @@ export async function loginHandler(req: Request, res: Response): Promise<void> {
 
     // Generate signed JWT token
     const payload: AuthPayload = {
+      userId: userDef.username,
       username: userDef.username,
       role: userDef.role,
       name: userDef.name,

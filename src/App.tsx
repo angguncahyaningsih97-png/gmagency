@@ -18,8 +18,9 @@ import { Product, Language, Order } from './types';
 import { dbGetProducts, isSupabaseConfigured, dbIsSupabaseConnected, supabase } from './lib/supabase';
 import { TRANSLATIONS } from './lib/translations';
 import { initGlobalAutoSync } from './utils/autoSyncManager';
-import { getViewAsShpSlot, setViewAsShpSlot, updateStoredAccessToken, requestWithCurrentSession, type AuthUser } from './lib/auth';
-import { ADMIN_LOGIN_PATH, getAdminPortalPath, getShopeeAdminRoute, isAdminPortalPath } from './utils/adminRoutes';
+import { getViewAsShpSlot, setViewAsShpSlot, updateStoredAccessToken, requestWithCurrentSession, isSuperAdminSsoAuthorized, type AuthUser } from './lib/auth';
+import { ADMIN_LOGIN_PATH, SUPER_ADMIN_PATH, getAdminPortalPath, getShopeeAdminRoute, isAdminPortalPath, isPhoneFarmPath } from './utils/adminRoutes';
+import { toast } from './utils/toast';
 import { Phone, MapPin, Mail, ShieldCheck, Heart, AlertCircle, Shield, Award, UserCheck, ArrowRight, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { RevealFadeUp, RevealStaggerContainer, RevealStaggerItem } from './components/RevealMotion';
@@ -46,6 +47,7 @@ export default function App() {
   const [isAdminSidebarOpen, setIsAdminSidebarOpen] = useState(false);
   const shopeeAdminRoute = getShopeeAdminRoute(adminUser);
   const previewSlot = adminUser?.role === 'admin' ? viewAsShpSlot : null;
+  const lastDeniedPhoneFarmRef = useRef(0);
 
   useEffect(() => {
     let authRevision = 0;
@@ -207,6 +209,18 @@ export default function App() {
         window.history.replaceState(null, '', path);
       }
 
+      if (isPhoneFarmPath(path) && adminUser !== undefined && !isSuperAdminSsoAuthorized(adminUser, previewSlot)) {
+        const now = Date.now();
+        if (now - lastDeniedPhoneFarmRef.current > 1500) {
+          lastDeniedPhoneFarmRef.current = now;
+          toast.error('Akses khusus Super Admin SSO');
+        }
+        const safeTarget = previewSlot ? SUPER_ADMIN_PATH : getAdminPortalPath('/superadmin', adminUser);
+        window.history.replaceState(null, '', safeTarget);
+        setCurrentView('admin');
+        return;
+      }
+
       if (isAdminPortalPath(path)) {
         const destination = getAdminPortalPath(path, adminUser);
         if (destination !== path || window.location.hash) window.history.replaceState(null, '', destination);
@@ -219,7 +233,7 @@ export default function App() {
     handleLocationChange();
     window.addEventListener('popstate', handleLocationChange);
     return () => window.removeEventListener('popstate', handleLocationChange);
-  }, [adminUser]);
+  }, [adminUser, previewSlot]);
 
   // Fetch products catalogue
   const loadProducts = async () => {
@@ -608,6 +622,8 @@ export default function App() {
               <AdminPanel
                 currentLang={currentLang}
                 isAuthenticated={adminUser?.role === 'admin'}
+                adminUser={adminUser}
+                viewAsSlot={previewSlot}
                 onInstallApp={handleInstallApp}
               />
             )}

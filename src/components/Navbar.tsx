@@ -8,9 +8,10 @@ import { motion, AnimatePresence, LayoutGroup } from 'motion/react';
 import GMLogo from './GMLogo';
 import { Language } from '../types';
 import { TRANSLATIONS } from '../lib/translations';
-import { RefreshCw, LogOut, Sun, Moon, Menu, X, Wallet, Package, User, TrendingUp, ShoppingBag, Star, MapPin, QrCode, Download, ExternalLink, Instagram, Image as ImageIcon } from 'lucide-react';
+import { RefreshCw, LogOut, Sun, Moon, Menu, X, Wallet, Package, User, TrendingUp, ShoppingBag, Star, MapPin, QrCode, Download, ExternalLink, Instagram, Image as ImageIcon, Scissors, Loader2, Smartphone } from 'lucide-react';
 
-import { setViewAsShpSlot, type AuthUser } from '../lib/auth';
+import { requestWithSessionFallback, setViewAsShpSlot, isSuperAdminSsoAuthorized, type AuthUser } from '../lib/auth';
+import { toast } from '../utils/toast';
 
 interface NavbarProps {
   currentLang: Language;
@@ -58,6 +59,7 @@ export default function Navbar({
     settingsTab: 'products'
   });
   const [activeShpTab, setActiveShpTab] = useState<'shopee' | 'maps' | 'report_maps'>('shopee');
+  const [isOpeningClipper, setIsOpeningClipper] = useState(false);
 
   type LandingNavId = 'home' | 'service' | 'reviews' | 'about';
   const [activeLandingNav, setActiveLandingNav] = useState<LandingNavId>('home');
@@ -69,6 +71,7 @@ export default function Navbar({
   const isSuperAdminOnly = Boolean(isAdminAuth && !isShpAuth && !viewAsSlot);
   const isAdminShpSession = Boolean((!isAdminAuth && isShpAuth) || (isAdminAuth && viewAsSlot));
   const canShowAdminSidebar = Boolean(currentView === 'admin' && (isSuperAdminOnly || isAdminShpSession));
+  const canAccessPhoneFarm = isSuperAdminSsoAuthorized(adminUser, viewAsSlot);
 
   const getAdminDisplayName = (): string => {
     if (isSuperAdminOnly) {
@@ -205,7 +208,85 @@ export default function Navbar({
     window.dispatchEvent(new CustomEvent(eventName));
   };
 
-  const superAdminGroups = [
+  const handleOpenClipperStudio = async () => {
+    if (isOpeningClipper) return;
+    if (!canShowAdminSidebar || !adminUser || (adminUser.role !== 'admin' && adminUser.role !== 'adminshp')) {
+      toast.error('Hanya akun Admin aktif yang dapat mengakses Clipper Studio.');
+      return;
+    }
+
+    setIsOpeningClipper(true);
+    try {
+      const response = await requestWithSessionFallback('/api/sso/clipper-ticket', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      const data = await response.json().catch(() => ({} as { error?: string; redirectUrl?: string }));
+      if (!response.ok) {
+        if (response.status === 401) {
+          toast.error('Sesi login telah berakhir. Silakan login kembali.');
+        } else if (response.status === 403) {
+          toast.error('Akses ke Clipper Studio tidak diizinkan untuk akun ini.');
+        } else {
+          toast.error(data.error || 'Gagal membuat tiket SSO ke Clipper Studio.');
+        }
+        return;
+      }
+
+      if (!data.redirectUrl || typeof data.redirectUrl !== 'string') {
+        toast.error('Server tidak mengembalikan URL tujuan Clipper Studio.');
+        return;
+      }
+
+      const parsed = new URL(data.redirectUrl);
+      const isLocalHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+      if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalHost)) {
+        toast.error('URL tujuan Clipper Studio tidak aman.');
+        return;
+      }
+
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setSidebarOpen(false);
+      }
+      window.location.assign(parsed.toString());
+    } catch {
+      toast.error('Tidak dapat terhubung ke server SSO Clipper Studio. Coba lagi.');
+    } finally {
+      setIsOpeningClipper(false);
+    }
+  };
+
+  interface SidebarMenuItem {
+    id: string;
+    label: string;
+    badge?: string;
+    icon: React.ComponentType<{ className?: string }>;
+    isActive: boolean;
+    disabled?: boolean;
+    onClick: () => void;
+  }
+
+  interface SidebarMenuGroup {
+    title: string;
+    items: SidebarMenuItem[];
+  }
+
+  const clipperMenuGroup: SidebarMenuGroup = {
+    title: 'Aplikasi Eksternal',
+    items: [
+      {
+        id: isSuperAdminOnly ? 'menu-item-clipper-studio' : 'sidebar-shp-item-clipper-studio',
+        label: isOpeningClipper ? 'Membuka Clipper Studio...' : 'Clipper Studio',
+        icon: isOpeningClipper ? Loader2 : Scissors,
+        isActive: false,
+        disabled: isOpeningClipper,
+        onClick: () => { void handleOpenClipperStudio(); }
+      }
+    ]
+  };
+
+  const superAdminGroups: SidebarMenuGroup[] = [
     {
       title: 'Manajemen & Keuangan',
       items: [
@@ -257,10 +338,28 @@ export default function Navbar({
           onClick: () => navigateSidebar('admin-navigate-app-install', '/superadmin/settings')
         }
       ]
-    }
+    },
+    ...(canAccessPhoneFarm
+      ? [
+          {
+            title: 'Operasional Perangkat',
+            items: [
+              {
+                id: 'menu-item-phone-farm-console',
+                label: 'Phone Farm Console',
+                badge: 'GM AGENCY',
+                icon: Smartphone,
+                isActive: activeAdminSection.tab === 'phone_farm',
+                onClick: () => navigateSidebar('admin-navigate-phone-farm', '/superadmin/phone-farm')
+              }
+            ]
+          }
+        ]
+      : []),
+    clipperMenuGroup
   ];
 
-  const adminShpGroups = [
+  const adminShpGroups: SidebarMenuGroup[] = [
     {
       title: 'Menu Workspace',
       items: [
@@ -286,7 +385,8 @@ export default function Navbar({
           onClick: () => navigateSidebar('adminshp-navigate-report-maps')
         }
       ]
-    }
+    },
+    clipperMenuGroup
   ];
 
   const activeSidebarGroups = isSuperAdminOnly ? superAdminGroups : adminShpGroups;
@@ -746,24 +846,41 @@ export default function Navbar({
                       <div className="space-y-0.5">
                         {group.items.map((item) => {
                           const Icon = item.icon;
+                          const isSpinning = item.icon === Loader2;
                           return (
                             <button
                               key={item.id}
                               type="button"
                               id={item.id}
+                              disabled={item.disabled}
                               onClick={item.onClick}
-                              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-colors duration-150 cursor-pointer text-left ${
-                                item.isActive
-                                  ? 'bg-slate-900 text-white shadow-xs'
-                                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-colors duration-150 text-left ${
+                                item.disabled
+                                  ? 'opacity-60 cursor-wait text-slate-500 bg-slate-50'
+                                  : item.isActive
+                                    ? 'bg-slate-900 text-white shadow-xs cursor-pointer'
+                                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950 cursor-pointer'
                               }`}
                             >
                               <Icon
                                 className={`h-4 w-4 shrink-0 ${
+                                  isSpinning ? 'animate-spin ' : ''
+                                }${
                                   item.isActive ? 'text-white' : 'text-slate-500'
                                 }`}
                               />
-                              <span className="truncate whitespace-nowrap">{item.label}</span>
+                              <span className="truncate whitespace-nowrap flex-1">{item.label}</span>
+                              {item.badge && (
+                                <span
+                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider leading-none ${
+                                    item.isActive
+                                      ? 'bg-white/20 text-white'
+                                      : 'bg-[#10243e] text-white'
+                                  }`}
+                                >
+                                  {item.badge}
+                                </span>
+                              )}
                             </button>
                           );
                         })}

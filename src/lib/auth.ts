@@ -104,6 +104,20 @@ export function setViewAsShpSlot(slot: string | null): void {
 }
 
 /**
+ * Guard khusus akses Phone Farm Console.
+ * Di web utama GM Agency (sumber autentikasi utama), tidak terdapat flag inbound `isSSO`
+ * maupun string role `'SUPER_ADMIN'`; Super Admin direpresentasikan oleh `role === 'admin'`
+ * tanpa mode preview Admin SHP (`viewAsSlot`).
+ */
+export function isSuperAdminSsoAuthorized(
+  user: AuthUser | null | undefined,
+  viewAsSlot: string | null = null
+): boolean {
+  if (!user || viewAsSlot) return false;
+  return user.role === 'admin';
+}
+
+/**
  * Resolve simple username input (e.g. "admin", "adminshp1", "worker3", "finance")
  * to the full registered email address in Supabase Auth.
  */
