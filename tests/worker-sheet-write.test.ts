@@ -114,3 +114,26 @@ test('matches a unique order number with corroborating details despite a date di
   const duplicate = { ...tab, rows: [...tab.rows, { rowNumber: 460, cells: [...tab.rows[0].cells] }] };
   assert.throws(() => findAssignmentRow(duplicate, order, [order]), WorkerSheetConflict);
 });
+
+test('reads and writes the Database master when monthly and aggregate tabs lag', async () => {
+  const original = globalThis.fetch;
+  const calls: Array<{ url: string; method: string }> = [];
+  const masterRows = [headers, ...Array.from({ length: 4287 }, () => []), row];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = decodeURIComponent(String(input));
+    const method = init?.method || 'GET';
+    calls.push({ url, method });
+    if (url.includes('oauth2.googleapis.com')) return Response.json({ access_token: 'test-token', expires_in: 3600 });
+    if (url.includes('?fields=sheets')) return Response.json({ sheets: ['Database', 'Desember', 'KELOLADATA'].map(title => ({ properties: { title } })) });
+    if (method === 'PUT') return Response.json({ updatedData: { values: [['Romo']] } });
+    if (url.includes("'Database'!A4289:Z4289")) return Response.json({ values: [row] });
+    if (url.includes("'Database'!A1:Z")) return Response.json({ values: masterRows });
+    throw new Error('Unexpected request: ' + url);
+  }) as typeof fetch;
+  try {
+    const [tab] = await readPrivateWorkerSheets(order.order_type);
+    assert.equal(tab.rows.at(-1)?.sourceSheet, 'Database');
+    await writePrivateAssignment(order, [order], 'worker_id', 'Romo');
+    assert.ok(calls.some(call => call.method === 'PUT' && call.url.includes("'Database'!H4289")));
+  } finally { globalThis.fetch = original; }
+});
