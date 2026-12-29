@@ -242,7 +242,7 @@ export function createSupabaseImportAdapter(): ImportStorageAdapter {
   const readClient: SupabaseClient = adminClient || createClient(url, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
-  const orderColumns = 'id,order_type,store_name,buyer_name,service_type,quantity,target_link,notes,formatted_text,worker_id,work_order,status,created_by,created_at';
+  const orderColumns = 'id,order_type,store_name,buyer_name,service_type,quantity,target_link,notes,worker_id,work_order,status,created_by,created_at';
 
   return {
     hasSecretKey: () => Boolean(adminClient),

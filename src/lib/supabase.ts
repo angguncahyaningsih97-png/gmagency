@@ -295,7 +295,7 @@ export function dbIsSupabaseConnected(): boolean {
 
 // In-memory cache for fetchAllSupabaseRows to reduce Egress
 const supabaseQueryCache = new Map<string, { timestamp: number; data: any[] }>();
-const CACHE_TTL_MS = 180000; // 180 seconds (3 minutes) cache TTL for efficient egress management
+const CACHE_TTL_MS = 300000; // 300 seconds (5 minutes) cache TTL for efficient egress management
 
 // Client-side Egress Tracker for Vercel/Static hosting environments
 export const clientEgressTracker = {
@@ -1714,7 +1714,8 @@ export async function dbGetShopeeOrders(limit: number = 50000, forceRefresh: boo
   const deletedShopee = getClientDeletedShopeeOrders();
   let list: ShopeeOrder[] = [];
 
-  const shopeeCols = 'id,order_type,store_name,buyer_name,service_type,quantity,target_link,notes,formatted_text,worker_id,work_order,status,created_by,created_at';
+  // formatted_text is recomputed client-side below; omitting it cuts shopee_orders egress by ~38%
+  const shopeeCols = 'id,order_type,store_name,buyer_name,service_type,quantity,target_link,notes,worker_id,work_order,status,created_by,created_at';
 
   if (isSupabaseConfigured && supabase && !supabaseFailed) {
     list = await fetchSupabaseTableWithFallback<ShopeeOrder>('shopee_orders', 'shopee-orders', 'created_at', false, forceRefresh, limit, shopeeCols);

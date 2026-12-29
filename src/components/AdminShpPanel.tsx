@@ -734,13 +734,16 @@ export default function AdminShpPanel({ currentLang, onReturnToGmAdmin, viewAsSl
         toast.error(data.tabErrors.map((e: { tabName?: string; message?: string }) => e.message || e.tabName).join(' | '));
       }
       const changesAt = Number(data?.workerChangesAt) || 0;
-      const changed =
-        changesAt > workerChangesSeenAt.current ||
+      const directMutations =
         (data?.updatedWorkersCount || 0) > 0 ||
         (data?.updatedWorkOrdersCount || 0) > 0 ||
         (data?.createdOrdersCount || 0) > 0;
+      const hasPrevSeen = workerChangesSeenAt.current > 0;
+      const changed = directMutations || (hasPrevSeen && changesAt > workerChangesSeenAt.current);
+      if (changesAt > workerChangesSeenAt.current) {
+        workerChangesSeenAt.current = changesAt;
+      }
       if (changed) {
-        workerChangesSeenAt.current = Math.max(workerChangesSeenAt.current, changesAt);
         clearSupabaseCache('shopee_orders');
         clearSupabaseCache('shopee-orders');
       }
@@ -836,16 +839,20 @@ export default function AdminShpPanel({ currentLang, onReturnToGmAdmin, viewAsSl
     window.addEventListener('gm_spreadsheet_data_synced', handleSyncedEvent);
     window.addEventListener('gm_supabase_data_synced', handleSyncedEvent);
 
+    let lastFocusWorkerCheckMs = 0;
     const refreshWorkerAssignments = () => {
       if (!isAuthenticated || document.hidden) return;
+      const nowMs = Date.now();
+      if (nowMs - lastFocusWorkerCheckMs < 60000) return;
+      lastFocusWorkerCheckMs = nowMs;
       void triggerBotWorkerAutoSync().then(changed => {
         if (changed) return dbGetShopeeOrders(50000, true).then(setShopeeOrders);
       }).catch(console.error);
     };
-    const workerInterval = setInterval(refreshWorkerAssignments, 30000);
+    const workerInterval = setInterval(refreshWorkerAssignments, 180000);
     window.addEventListener('focus', refreshWorkerAssignments);
 
-    // Background polling interval relaxed to 120s with cache-awareness to stay well within 150MB/day quota
+    // Background polling interval relaxed to 300s (5 min) with cache-awareness to stay well within Free Plan egress
     const autoRefreshInterval = setInterval(() => {
       if (!isAuthenticated || document.hidden) return;
       const now = Date.now();
@@ -877,16 +884,14 @@ export default function AdminShpPanel({ currentLang, onReturnToGmAdmin, viewAsSl
         });
       }).catch(console.error);
 
-      triggerBotWorkerAutoSync(false).then((changed) => {
-        dbGetShopeeOrders(50000, changed).then(shopeeData => {
-          setShopeeOrders(shopeeData);
-        }).catch(console.error);
-      });
+      dbGetShopeeOrders(50000, false).then(shopeeData => {
+        setShopeeOrders(shopeeData);
+      }).catch(console.error);
 
       dbGetReportMaps(50000, false).then(reportsData => {
         setReportMaps(reportsData);
       }).catch(console.error);
-    }, 120000);
+    }, 300000);
 
     return () => {
       clearInterval(autoRefreshInterval);

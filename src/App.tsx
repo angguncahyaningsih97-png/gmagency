@@ -17,7 +17,7 @@ import ToastContainer from './components/ToastContainer';
 import { Product, Language, Order } from './types';
 import { dbGetProducts, isSupabaseConfigured, dbIsSupabaseConnected, supabase } from './lib/supabase';
 import { TRANSLATIONS } from './lib/translations';
-import { initGlobalAutoSync } from './utils/autoSyncManager';
+import { initGlobalAutoSync, stopGlobalAutoSync } from './utils/autoSyncManager';
 import { getViewAsShpSlot, setViewAsShpSlot, updateStoredAccessToken, requestWithCurrentSession, requestWithSessionFallback, isSuperAdminSsoAuthorized, type AuthUser } from './lib/auth';
 import { ADMIN_LOGIN_PATH, SUPER_ADMIN_PATH, getAdminPortalPath, getShopeeAdminRoute, isAdminPortalPath, isPhoneFarmPath } from './utils/adminRoutes';
 import { toast } from './utils/toast';
@@ -196,10 +196,19 @@ export default function App() {
 
   const servicesSectionRef = useRef<HTMLDivElement>(null);
 
-  // Global Automatic Sync for ANY device (Runs on startup without manual clicks)
+  // Run operational background sync ONLY for authenticated Admin / Admin SHP sessions
+  // (Prevents public landing-page visitors from downloading thousands of order rows)
   useEffect(() => {
-    initGlobalAutoSync();
-  }, []);
+    const isAdminSession =
+      currentView === 'admin' &&
+      (adminUser?.role === 'admin' || adminUser?.role === 'adminshp');
+    if (isAdminSession) {
+      initGlobalAutoSync();
+    } else {
+      stopGlobalAutoSync();
+    }
+    return () => stopGlobalAutoSync();
+  }, [currentView, adminUser]);
 
   // Sync translation to localStorage
   const handleLangChange = (lang: Language) => {

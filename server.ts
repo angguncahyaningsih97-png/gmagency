@@ -896,7 +896,7 @@ interface WorkerSheetConfig {
   lastSyncedAt: string | null;
 }
 
-const WORKER_AUTO_SYNC_INTERVAL_MS = 30000;
+const WORKER_AUTO_SYNC_INTERVAL_MS = 180000; // 3 minutes (reduces Supabase PostgREST egress by 6x)
 let lastAutoWorkerSyncMs = 0;
 let lastWorkerChangesAt = 0;
 let autoWorkerSyncInFlight: ReturnType<typeof runAutoWorkerSync> | undefined;
