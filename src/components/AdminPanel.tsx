@@ -1104,13 +1104,16 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated,
         toast.error(data.tabErrors.map((e: { tabName?: string; message?: string }) => e.message || e.tabName).join(' | '));
       }
       const changesAt = Number(data?.workerChangesAt) || 0;
-      const changed =
-        changesAt > workerChangesSeenAt.current ||
+      const directMutations =
         (data?.updatedWorkersCount || 0) > 0 ||
         (data?.updatedWorkOrdersCount || 0) > 0 ||
         (data?.createdOrdersCount || 0) > 0;
+      const hasPrevSeen = workerChangesSeenAt.current > 0;
+      const changed = directMutations || (hasPrevSeen && changesAt > workerChangesSeenAt.current);
+      if (changesAt > workerChangesSeenAt.current) {
+        workerChangesSeenAt.current = changesAt;
+      }
       if (changed) {
-        workerChangesSeenAt.current = Math.max(workerChangesSeenAt.current, changesAt);
         clearSupabaseCache('shopee_orders');
         clearSupabaseCache('shopee-orders');
       }
@@ -1185,8 +1188,12 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated,
   useEffect(() => {
     if (!isAuthenticated) return;
     loadDashboardData(false);
+    let lastFocusWorkerCheckMs = 0;
     const refreshWorkerAssignments = () => {
       if (document.hidden) return;
+      const nowMs = Date.now();
+      if (nowMs - lastFocusWorkerCheckMs < 60000) return;
+      lastFocusWorkerCheckMs = nowMs;
       void triggerBotWorkerAutoSync().then(changed => {
         if (!changed) return;
         const now = Date.now();
@@ -1196,10 +1203,10 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated,
         })));
       }).catch(console.error);
     };
-    const workerInterval = setInterval(refreshWorkerAssignments, 30000);
+    const workerInterval = setInterval(refreshWorkerAssignments, 180000);
     window.addEventListener('focus', refreshWorkerAssignments);
 
-    // Relaxed background sync: 3 minutes interval (180,000 ms) with cache-aware queries
+    // Relaxed background sync: 5 minutes interval (300,000 ms) with cache-aware incremental queries
     const interval = setInterval(() => {
       if (document.hidden) return;
       const now = Date.now();
@@ -1226,20 +1233,18 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated,
         });
       }).catch(err => console.error(err));
 
-      triggerBotWorkerAutoSync(false).then((changed) => {
-        dbGetShopeeOrders(50000, changed).then(shopeeData => {
-          setShopeeOrders(prev => {
-            if (!prev || prev.length === 0) return shopeeData;
-            return shopeeData.map(newItem => {
-              const lock = recentLocalStatusUpdates.current.get(newItem.id);
-              if (lock && (now - lock.timestamp < 60000)) {
-                return { ...newItem, status: lock.status as any };
-              }
-              return newItem;
-            });
+      dbGetShopeeOrders(50000, false).then(shopeeData => {
+        setShopeeOrders(prev => {
+          if (!prev || prev.length === 0) return shopeeData;
+          return shopeeData.map(newItem => {
+            const lock = recentLocalStatusUpdates.current.get(newItem.id);
+            if (lock && (now - lock.timestamp < 60000)) {
+              return { ...newItem, status: lock.status as any };
+            }
+            return newItem;
           });
-        }).catch(err => console.error(err));
-      });
+        });
+      }).catch(err => console.error(err));
 
       dbGetMapsReviews().then(mapsData => {
         setMapsReviews(prev => {
@@ -1272,7 +1277,7 @@ export default function AdminPanel({ currentLang, onInstallApp, isAuthenticated,
       dbGetReportMaps().then(rmData => setReportMaps(rmData)).catch(err => console.error(err));
 
       dbGetDashboardStats().then(statsData => setStats(statsData)).catch(err => console.error(err));
-    }, 180000);
+    }, 300000);
 
     // Event listener: use pre-fetched data from autoSyncManager without re-querying Supabase
     const handleAutoSynced = (e: any) => {
