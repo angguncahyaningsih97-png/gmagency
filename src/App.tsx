@@ -743,6 +743,30 @@ export default function App() {
                     <Mail className="h-4 w-4 text-blue-500 shrink-0" />
                     <span>support@gmagency.com</span>
                   </li>
+                  <li>
+                    <a
+                      href="https://www.tiktok.com/@gmagency__"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      id="footer-tiktok-link"
+                      aria-label="TikTok @gmagency__"
+                      className="inline-flex items-center gap-2.5 hover:text-blue-400 transition-colors"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="h-4 w-4 text-blue-500 shrink-0"
+                        aria-hidden="true"
+                      >
+                        <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
+                      </svg>
+                      <span>TikTok @gmagency__</span>
+                    </a>
+                  </li>
                 </ul>
               </div>
             </RevealFadeUp>

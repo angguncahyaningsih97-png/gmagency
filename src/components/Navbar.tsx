@@ -633,6 +633,34 @@ export default function Navbar({
                 <Instagram className="h-[18px] w-[18px]" strokeWidth={1.75} />
               </a>
 
+              {/* TikTok (@gmagency__) */}
+              <a
+                href="https://www.tiktok.com/@gmagency__"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="TikTok @gmagency__"
+                title="TikTok @gmagency__"
+                id="header-tiktok-link"
+                className={`hidden sm:inline-flex p-1 transition-colors cursor-pointer ${
+                  theme === 'dark'
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-700 hover:text-slate-950'
+                }`}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-[18px] w-[18px]"
+                  aria-hidden="true"
+                >
+                  <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
+                </svg>
+              </a>
+
               {/* Subtle Hairline Divider */}
               <span
                 aria-hidden="true"
@@ -812,6 +840,28 @@ export default function Navbar({
                 >
                   <Instagram className="h-4 w-4" strokeWidth={1.75} />
                   <span>Instagram</span>
+                </a>
+                <a
+                  href="https://www.tiktok.com/@gmagency__"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`inline-flex items-center gap-2 text-xs font-medium ${
+                    theme === 'dark' ? 'text-slate-300 hover:text-white' : 'text-slate-700 hover:text-slate-950'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  >
+                    <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
+                  </svg>
+                  <span>TikTok</span>
                 </a>
               </div>
             </nav>
